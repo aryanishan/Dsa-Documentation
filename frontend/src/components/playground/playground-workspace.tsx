@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   Clipboard,
-  Code2,
   Download,
   FileCode2,
   Maximize2,
@@ -13,12 +12,11 @@ import {
   Play,
   RotateCcw,
   Settings2,
-  TerminalSquare,
+  Square,
   TimerReset,
-  WandSparkles,
-  X,
+  Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
@@ -32,11 +30,23 @@ type PlaygroundLanguage = {
   starterCode: string;
 };
 
-type RunState = {
-  kind: "idle" | "running" | "success" | "error";
-  output: string;
-  executionTime?: string;
-  memory?: string;
+type TerminalLine = {
+  text: string;
+  kind: "system" | "stdout" | "stderr" | "input" | "info";
+};
+
+type RunState = "idle" | "awaiting-input" | "running" | "success" | "error";
+
+const needsInputPatterns: Record<string, RegExp> = {
+  javascript: /fs\.readFileSync\(\s*0\s*\)|readline/,
+  typescript: /fs\.readFileSync\(\s*0\s*\)|readline/,
+  python: /input\(/,
+  cpp: /cin|scanf|getline/,
+  c: /scanf|getchar|gets|fgets/,
+  java: /Scanner|System\.in|BufferedReader/,
+  go: /fmt\.Scan|bufio\.NewReader/,
+  rust: /io::stdin/,
+  csharp: /Console\.ReadLine|Console\.In\.ReadToEnd/,
 };
 
 const languages: PlaygroundLanguage[] = [
@@ -189,8 +199,14 @@ const storageKey = "algonotes.playground.v1";
 export function PlaygroundWorkspace() {
   const [languageId, setLanguageId] = useState("javascript");
   const [code, setCode] = useState(languages[0].starterCode);
-  const [input, setInput] = useState("4 8 15 16 23 42");
-  const [runState, setRunState] = useState<RunState>({ kind: "idle", output: "Run your program to see its output here." });
+  const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
+    { text: "Welcome to AlgoNotes Terminal.", kind: "system" },
+    { text: "Press ▶ Run to execute your program.", kind: "system" },
+  ]);
+  const [runState, setRunState] = useState<RunState>("idle");
+  const [currentInput, setCurrentInput] = useState("");
+  const [executionTime, setExecutionTime] = useState<string | undefined>();
+  const [memoryUsage, setMemoryUsage] = useState<string | undefined>();
   const [fontSize, setFontSize] = useState(14);
   const [minimap, setMinimap] = useState(false);
   const [editorTheme, setEditorTheme] = useState<"vs-dark" | "light">("vs-dark");
@@ -198,21 +214,38 @@ export function PlaygroundWorkspace() {
   const [copied, setCopied] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const terminalRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const language = useMemo(
     () => languages.find((item) => item.id === languageId) ?? languages[0],
     [languageId],
   );
 
+  // Auto-scroll terminal to bottom
+  useEffect(() => {
+    if (terminalRef.current) {
+      terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
+    }
+  }, [terminalLines, currentInput]);
+
+  // Focus input when awaiting
+  useEffect(() => {
+    if (runState === "awaiting-input" && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [runState]);
+
+  // Hydrate from localStorage
   useEffect(() => {
     try {
       const stored = window.localStorage.getItem(storageKey);
       if (!stored) return;
-      const saved = JSON.parse(stored) as { languageId?: string; code?: string; input?: string; fontSize?: number; minimap?: boolean };
+      const saved = JSON.parse(stored) as { languageId?: string; code?: string; fontSize?: number; minimap?: boolean };
       if (saved.languageId && languages.some((item) => item.id === saved.languageId)) setLanguageId(saved.languageId);
       if (typeof saved.code === "string") setCode(saved.code);
-      if (typeof saved.input === "string") setInput(saved.input);
       if (typeof saved.fontSize === "number") setFontSize(saved.fontSize);
       if (typeof saved.minimap === "boolean") setMinimap(saved.minimap);
     } catch {
@@ -222,48 +255,131 @@ export function PlaygroundWorkspace() {
     }
   }, []);
 
+  // Persist to localStorage
   useEffect(() => {
     if (!hydrated) return;
-    window.localStorage.setItem(storageKey, JSON.stringify({ languageId, code, input, fontSize, minimap }));
-  }, [code, fontSize, hydrated, input, languageId, minimap]);
+    window.localStorage.setItem(storageKey, JSON.stringify({ languageId, code, fontSize, minimap }));
+  }, [code, fontSize, hydrated, languageId, minimap]);
 
+  // Fullscreen listener
   useEffect(() => {
     const handleFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", handleFullscreen);
     return () => document.removeEventListener("fullscreenchange", handleFullscreen);
   }, []);
 
-  function switchLanguage(nextLanguageId: string) {
-    const nextLanguage = languages.find((item) => item.id === nextLanguageId) ?? languages[0];
-    setLanguageId(nextLanguage.id);
-    setCode(nextLanguage.starterCode);
-    setRunState({ kind: "idle", output: "Language changed. Run your program when you are ready." });
-  }
+  const addLines = useCallback((lines: TerminalLine[]) => {
+    setTerminalLines((prev) => [...prev, ...lines]);
+  }, []);
 
-  async function runCode() {
-    if (!code.trim()) {
-      setRunState({ kind: "error", output: "Add some code before running the program." });
-      return;
-    }
-
-    setRunState({ kind: "running", output: "Compiling and running…" });
+  async function executeCode(stdinToUse: string) {
+    setRunState("running");
+    addLines([{ text: "Compiling and executing…", kind: "system" }]);
 
     try {
-      const remote = await api.code.execute({ language: language.id, sourceCode: code, stdin: input });
-      const output = remote.compileOutput || remote.stderr || remote.stdout || `Execution finished: ${remote.status.description}.`;
+      const remote = await api.code.execute({ language: language.id, sourceCode: code, stdin: stdinToUse });
+
+      const newLines: TerminalLine[] = [];
+
+      if (remote.compileOutput) {
+        newLines.push({ text: remote.compileOutput, kind: "stderr" });
+      }
+      if (remote.stderr) {
+        newLines.push({ text: remote.stderr, kind: "stderr" });
+      }
+      if (remote.stdout) {
+        newLines.push({ text: remote.stdout, kind: "stdout" });
+      }
+      if (!remote.compileOutput && !remote.stderr && !remote.stdout) {
+        newLines.push({ text: `Program exited: ${remote.status.description}`, kind: "system" });
+      }
+
       const failed = remote.status.id !== 3 || Boolean(remote.compileOutput || remote.stderr);
-      setRunState({
-        kind: failed ? "error" : "success",
-        output,
-        executionTime: remote.time ? `${remote.time} s` : undefined,
-        memory: remote.memory === null ? undefined : `${remote.memory} KB`,
-      });
+      const timeStr = remote.time ? `${remote.time} s` : undefined;
+      const memStr = remote.memory === null ? undefined : `${remote.memory} KB`;
+
+      if (timeStr || memStr) {
+        newLines.push({
+          text: `\nProcess finished${timeStr ? ` in ${timeStr}` : ""}${memStr ? ` | Memory: ${memStr}` : ""}`,
+          kind: "info",
+        });
+      }
+
+      setExecutionTime(timeStr);
+      setMemoryUsage(memStr);
+      setRunState(failed ? "error" : "success");
+      addLines(newLines);
     } catch (error) {
       const message = error instanceof ApiError
         ? error.message
         : "The execution service could not be reached. Start the backend and configure NEXT_PUBLIC_API_URL.";
-      setRunState({ kind: "error", output: message });
+      setRunState("error");
+      addLines([{ text: message, kind: "stderr" }]);
     }
+  }
+
+  function switchLanguage(nextLanguageId: string) {
+    const nextLanguage = languages.find((item) => item.id === nextLanguageId) ?? languages[0];
+    setLanguageId(nextLanguage.id);
+    setCode(nextLanguage.starterCode);
+    setRunState("idle");
+    addLines([{ text: `\nSwitched to ${nextLanguage.label}.`, kind: "system" }]);
+  }
+
+  function runCode() {
+    if (!code.trim()) {
+      addLines([{ text: "Error: Add some code before running.", kind: "stderr" }]);
+      setRunState("error");
+      return;
+    }
+
+    setExecutionTime(undefined);
+    setMemoryUsage(undefined);
+    setCurrentInput("");
+
+    const pattern = needsInputPatterns[language.id];
+    if (pattern && pattern.test(code)) {
+      setRunState("awaiting-input");
+      addLines([
+        { text: "", kind: "system" },
+        { text: `$ run solution.${language.extension}`, kind: "system" },
+        { text: "Program requires stdin. Type your input and press Enter ↵", kind: "info" },
+      ]);
+      return;
+    }
+
+    addLines([
+      { text: "", kind: "system" },
+      { text: `$ run solution.${language.extension}`, kind: "system" },
+    ]);
+    executeCode("");
+  }
+
+  function handleInputSubmit() {
+    const value = currentInput;
+    addLines([{ text: value, kind: "input" }]);
+    setCurrentInput("");
+    setRunState("running");
+    executeCode(value);
+  }
+
+  function handleInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      handleInputSubmit();
+    }
+  }
+
+  function clearTerminal() {
+    setTerminalLines([{ text: "Terminal cleared.", kind: "system" }]);
+    setRunState("idle");
+    setExecutionTime(undefined);
+    setMemoryUsage(undefined);
+  }
+
+  function stopExecution() {
+    setRunState("idle");
+    addLines([{ text: "^C Process terminated by user.", kind: "stderr" }]);
   }
 
   async function copyCode() {
@@ -272,7 +388,7 @@ export function PlaygroundWorkspace() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      setRunState({ kind: "error", output: "Could not access the clipboard. Select the code and copy it manually." });
+      addLines([{ text: "Could not access clipboard.", kind: "stderr" }]);
     }
   }
 
@@ -294,6 +410,22 @@ export function PlaygroundWorkspace() {
     await workspaceRef.current?.requestFullscreen();
   }
 
+  function focusTerminal() {
+    if (runState === "awaiting-input" && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }
+
+  const statusIndicator = runState === "running"
+    ? { label: "Running", className: "bg-sky-950/50 text-sky-300" }
+    : runState === "awaiting-input"
+    ? { label: "Input", className: "bg-amber-950/50 text-amber-300" }
+    : runState === "success"
+    ? { label: "Exit 0", className: "bg-emerald-950/50 text-emerald-300" }
+    : runState === "error"
+    ? { label: "Error", className: "bg-rose-950/50 text-rose-300" }
+    : null;
+
   return (
     <div ref={workspaceRef} className={cn("bg-slate-50 dark:bg-slate-950", isFullscreen && "h-full overflow-y-auto p-3 sm:p-5")}>
       <div className={cn("mx-auto max-w-[100rem] px-4 py-8 sm:px-6 lg:px-8", isFullscreen && "max-w-none px-0 py-0")}>
@@ -309,6 +441,7 @@ export function PlaygroundWorkspace() {
         ) : null}
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/30" aria-label="Code playground workspace">
+          {/* Toolbar */}
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/80 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-950/70 sm:px-4">
             <div className="relative">
               <select
@@ -323,6 +456,11 @@ export function PlaygroundWorkspace() {
             </div>
             <span className="hidden items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-500 sm:inline-flex dark:border-slate-700 dark:bg-slate-900"><FileCode2 className="size-3.5" /> solution.{language.extension}</span>
             <div className="ml-auto flex items-center gap-1">
+              {runState === "running" ? (
+                <Button onClick={stopExecution} size="sm" className="mr-2 h-7 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-md"><Square className="mr-1.5 size-3 fill-current" /> Stop</Button>
+              ) : (
+                <Button onClick={runCode} disabled={runState === "awaiting-input"} size="sm" className="mr-2 h-7 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md"><Play className="mr-1.5 size-3.5 fill-current" /> Run</Button>
+              )}
               <Button variant="ghost" size="icon" onClick={copyCode} aria-label="Copy code" title="Copy code"><>{copied ? <Check className="size-4 text-emerald-500" /> : <Clipboard className="size-4" />}</></Button>
               <Button variant="ghost" size="icon" onClick={downloadCode} aria-label="Download code" title="Download code"><Download className="size-4" /></Button>
               <Button variant="ghost" size="icon" onClick={() => setCode(language.starterCode)} aria-label="Reset code" title="Reset code"><RotateCcw className="size-4" /></Button>
@@ -340,11 +478,12 @@ export function PlaygroundWorkspace() {
             </div>
           </div>
 
-          <div className="grid xl:grid-cols-[minmax(0,1fr)_22rem]">
-            <div className="min-w-0 border-b border-slate-200 dark:border-slate-800 xl:border-b-0 xl:border-r">
-              <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-2 text-xs font-medium text-slate-500 dark:border-slate-800"><Code2 className="size-3.5 text-sky-500" /> Editor <span className="ml-auto font-normal">{code.split("\n").length} lines</span></div>
+          {/* Editor + Terminal */}
+          <div className="flex flex-col" style={{ height: isFullscreen ? "calc(100vh - 7rem)" : "42rem" }}>
+            {/* Editor */}
+            <div className="min-h-0 flex-[3] border-b border-slate-800">
               <Editor
-                height={isFullscreen ? "calc(100vh - 13.5rem)" : "min(62vh, 41rem)"}
+                height="100%"
                 language={language.monacoLanguage}
                 theme={editorTheme}
                 value={code}
@@ -364,20 +503,65 @@ export function PlaygroundWorkspace() {
               />
             </div>
 
-            <aside className="grid min-w-0 grid-rows-[auto_1fr] bg-slate-50/70 dark:bg-slate-950/35 xl:min-h-[42rem]">
-              <div className="border-b border-slate-200 p-4 dark:border-slate-800">
-                <label htmlFor="custom-input" className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100"><TerminalSquare className="size-4 text-sky-500" /> Custom input</label>
-                <textarea id="custom-input" value={input} onChange={(event) => setInput(event.target.value)} spellCheck={false} className="mt-3 h-28 w-full resize-y rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs leading-5 text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" placeholder="Provide standard input…" />
-                <Button className="mt-3 w-full" onClick={runCode} disabled={runState.kind === "running"}><Play className="mr-2 size-4 fill-current" />{runState.kind === "running" ? "Running…" : "Run code"}</Button>
+            {/* Terminal */}
+            <div className="flex min-h-0 flex-[1.5] flex-col bg-[#1e1e1e]" onClick={focusTerminal}>
+              {/* Terminal tab bar */}
+              <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#333] bg-[#252526] px-3">
+                <div className="flex items-center gap-3">
+                  <span className="border-b-2 border-[#007acc] pb-1.5 pt-2 text-xs font-medium text-[#cccccc]">TERMINAL</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {statusIndicator ? (
+                    <span className={cn("mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold", statusIndicator.className)}>
+                      {statusIndicator.label}
+                    </span>
+                  ) : null}
+                  {(executionTime || memoryUsage) && runState !== "running" && runState !== "awaiting-input" ? (
+                    <span className="mr-2 text-[10px] text-[#888]">
+                      <TimerReset className="mr-0.5 inline size-3" />{executionTime ?? "—"} · {memoryUsage ?? "—"}
+                    </span>
+                  ) : null}
+                  <button onClick={clearTerminal} className="rounded p-1 text-[#888] transition hover:bg-[#333] hover:text-[#ccc]" title="Clear terminal">
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
               </div>
 
-              <div className="min-h-0 p-4">
-                <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Console</h2>{runState.kind !== "idle" ? <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", runState.kind === "success" && "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300", runState.kind === "running" && "bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300", runState.kind === "error" && "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300")}>{runState.kind === "success" ? "Finished" : runState.kind === "running" ? "Running" : "Error"}</span> : null}</div>
-                <pre className={cn("mt-3 min-h-32 overflow-auto rounded-xl border p-3 font-mono text-xs leading-6", runState.kind === "error" ? "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/25 dark:text-rose-200" : "border-slate-200 bg-slate-950 text-slate-100 dark:border-slate-800")}>{runState.output}</pre>
-                <div className="mt-3 flex flex-wrap gap-2 text-xs text-slate-500 dark:text-slate-400"><span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 shadow-sm dark:bg-slate-900"><TimerReset className="size-3.5" /> {runState.executionTime ?? "—"}</span><span className="rounded-md bg-white px-2 py-1 shadow-sm dark:bg-slate-900">Memory {runState.memory ?? "—"}</span></div>
-                <p className="mt-4 text-xs leading-5 text-slate-500 dark:text-slate-400"><WandSparkles className="mr-1 inline size-3.5 text-sky-500" /> Your workspace is saved in this browser. Execution is isolated by the backend Judge0 integration.</p>
+              {/* Terminal content */}
+              <div ref={terminalRef} className="flex-1 overflow-y-auto px-4 py-2 font-mono text-[13px] leading-[1.6]">
+                {terminalLines.map((line, index) => (
+                  <div key={index} className={cn(
+                    "whitespace-pre-wrap",
+                    line.kind === "system" && "text-[#888]",
+                    line.kind === "stdout" && "text-[#d4d4d4]",
+                    line.kind === "stderr" && "text-[#f48771]",
+                    line.kind === "input" && "text-[#569cd6]",
+                    line.kind === "info" && "text-[#6a9955]",
+                  )}>
+                    {line.text}
+                  </div>
+                ))}
+
+                {/* Inline input — just like typing in a real terminal */}
+                {runState === "awaiting-input" && (
+                  <div className="mt-1 flex items-center">
+                    <span className="mr-1 text-[#6a9955]">{">"}</span>
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      value={currentInput}
+                      onChange={(e) => setCurrentInput(e.target.value)}
+                      onKeyDown={handleInputKeyDown}
+                      className="flex-1 border-none bg-transparent text-[13px] text-[#d4d4d4] outline-none caret-[#aeafad] placeholder:text-[#555]"
+                      placeholder="type input here, press Enter ↵"
+                      autoFocus
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                  </div>
+                )}
               </div>
-            </aside>
+            </div>
           </div>
         </section>
       </div>

@@ -48,6 +48,19 @@ type RunInput = {
 
 const queue = new ExecutionQueue(3, 100);
 
+function toBase64(text: string): string {
+  return Buffer.from(text, "utf-8").toString("base64");
+}
+
+function fromBase64(encoded: string | null | undefined): string | null {
+  if (!encoded) return null;
+  try {
+    return Buffer.from(encoded, "base64").toString("utf-8");
+  } catch {
+    return encoded;
+  }
+}
+
 function sleep(durationMs: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, durationMs));
 }
@@ -134,13 +147,13 @@ export class Judge0Service {
 
     const baseUrl = normalizeBaseUrl(env.JUDGE0_BASE_URL);
     const submission = await requestJudge0<Judge0Response>(
-      `${baseUrl}/submissions?base64_encoded=false&wait=false`,
+      `${baseUrl}/submissions?base64_encoded=true&wait=false`,
       {
         method: "POST",
         body: JSON.stringify({
-          source_code: input.sourceCode,
+          source_code: toBase64(input.sourceCode),
           language_id: languageId,
-          stdin: input.stdin,
+          stdin: toBase64(input.stdin),
           cpu_time_limit: input.timeLimitMs ? input.timeLimitMs / 1000 : undefined,
           wall_time_limit: input.timeLimitMs ? Math.max(input.timeLimitMs / 1000 + 1, 2) : undefined,
           memory_limit: input.memoryLimitKb,
@@ -154,7 +167,7 @@ export class Judge0Service {
     for (let attempt = 0; attempt < env.JUDGE0_MAX_POLL_ATTEMPTS; attempt += 1) {
       await sleep(env.JUDGE0_POLL_INTERVAL_MS);
       result = await requestJudge0<Judge0Response>(
-        `${baseUrl}/submissions/${encodeURIComponent(submission.token)}?base64_encoded=false`,
+        `${baseUrl}/submissions/${encodeURIComponent(submission.token)}?base64_encoded=true`,
         { method: "GET" },
       );
 
@@ -172,9 +185,9 @@ export class Judge0Service {
         id: result.status?.id ?? 13,
         description: result.status?.description ?? "Internal Error",
       },
-      stdout: result.stdout ?? null,
-      stderr: result.stderr ?? null,
-      compileOutput: result.compile_output ?? null,
+      stdout: fromBase64(result.stdout) ?? null,
+      stderr: fromBase64(result.stderr) ?? null,
+      compileOutput: fromBase64(result.compile_output) ?? null,
       time: result.time ?? null,
       memory: result.memory ?? null,
       exitCode: result.exit_code ?? null,
