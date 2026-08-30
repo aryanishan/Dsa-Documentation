@@ -90,7 +90,7 @@ adminRouter.patch(
   validate(UserParamsSchema, "params"),
   validate(UpdateUserRoleSchema),
   asyncHandler(async (request, response) => {
-    const user = await prisma.user.findUnique({ where: { id: request.params.userId } });
+    const user = await prisma.user.findUnique({ where: { id: request.params.userId as string } });
     if (!user) throw ApiError.notFound("User");
     const updated = await prisma.user.update({
       where: { id: user.id },

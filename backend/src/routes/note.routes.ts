@@ -55,7 +55,7 @@ noteRouter.patch(
   validate(UpdateNoteSchema),
   asyncHandler(async (request, response) => {
     const existing = await prisma.note.findFirst({
-      where: { id: request.params.noteId, userId: request.auth!.userId },
+      where: { id: request.params.noteId as string, userId: request.auth!.userId },
     });
     if (!existing) throw ApiError.notFound("Note");
 
@@ -74,7 +74,7 @@ noteRouter.delete(
   validate(NoteParamsSchema, "params"),
   asyncHandler(async (request, response) => {
     const existing = await prisma.note.findFirst({
-      where: { id: request.params.noteId, userId: request.auth!.userId },
+      where: { id: request.params.noteId as string, userId: request.auth!.userId },
     });
     if (!existing) throw ApiError.notFound("Note");
     await prisma.note.delete({ where: { id: existing.id } });

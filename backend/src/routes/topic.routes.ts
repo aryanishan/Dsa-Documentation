@@ -45,7 +45,7 @@ topicRouter.get(
   validate(TopicSlugParamsSchema, "params"),
   asyncHandler(async (request, response) => {
     const topic = await prisma.topic.findFirst({
-      where: { slug: request.params.slug, isPublished: true },
+      where: { slug: request.params.slug as string, isPublished: true },
       include: { codeExamples: { orderBy: { language: "asc" } } },
     });
     if (!topic) throw ApiError.notFound("Topic");
@@ -81,7 +81,7 @@ topicRouter.patch(
   validate(UpdateTopicSchema),
   asyncHandler(async (request, response) => {
     const { codeExamples, ...topicData } = request.body;
-    const existing = await prisma.topic.findUnique({ where: { slug: request.params.slug } });
+    const existing = await prisma.topic.findUnique({ where: { slug: request.params.slug as string } });
     if (!existing) throw ApiError.notFound("Topic");
 
     if (codeExamples) {
@@ -109,7 +109,7 @@ topicRouter.delete(
   allowRoles("ADMIN"),
   validate(TopicSlugParamsSchema, "params"),
   asyncHandler(async (request, response) => {
-    const existing = await prisma.topic.findUnique({ where: { slug: request.params.slug } });
+    const existing = await prisma.topic.findUnique({ where: { slug: request.params.slug as string } });
     if (!existing) throw ApiError.notFound("Topic");
     await prisma.topic.delete({ where: { id: existing.id } });
     response.json({ message: "Topic deleted." });

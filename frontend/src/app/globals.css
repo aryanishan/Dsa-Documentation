@@ -1,58 +1,159 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
-    --background: 0 0% 98%;
+    --background: 0 0% 99%;
     --foreground: 222 47% 11%;
-    --border: 214 32% 91%;
+    --border: 220 13% 91%;
     --elevated: 0 0% 100%;
-    --surface: 0 0% 100%;
+    --surface: 220 14% 96%;
     --text-default: 222 47% 11%;
     --text-muted: 215 16% 47%;
-    
-    --brand-blue: 191 100% 40%;
-    --brand-purple: 271 76% 53%;
+
+    --brand-blue: 217 91% 60%;
+    --brand-purple: 262 83% 58%;
     --brand-emerald: 160 84% 39%;
   }
 
   .dark {
-    --background: 0 0% 0%;
-    --foreground: 210 40% 98%;
-    --border: 220 13% 18%;
-    --elevated: 225 16% 7%;
-    --surface: 225 15% 11%;
-    --text-default: 210 40% 98%;
-    --text-muted: 210 9% 58%;
-    
-    --brand-blue: 191 100% 50%;
-    --brand-purple: 271 76% 53%;
-    --brand-emerald: 160 84% 39%;
+    --background: 224 71% 4%;
+    --foreground: 213 31% 91%;
+    --border: 216 34% 12%;
+    --elevated: 222 47% 6%;
+    --surface: 222 40% 8%;
+    --text-default: 213 31% 91%;
+    --text-muted: 217 10% 53%;
+
+    --brand-blue: 217 91% 60%;
+    --brand-purple: 262 83% 68%;
+    --brand-emerald: 160 84% 45%;
   }
 
-  * { border-color: hsl(var(--border)); }
-  html { scroll-behavior: smooth; }
-  body { 
-    @apply bg-background text-text antialiased; 
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; 
+  * {
+    border-color: hsl(var(--border));
   }
-  
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-background text-text antialiased;
+    font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+
+  /* Deep dark mode ambient glow */
   .dark body {
-    background-image: radial-gradient(circle at 15% 50%, rgba(0, 240, 255, 0.03), transparent 25%),
-                      radial-gradient(circle at 85% 30%, rgba(138, 43, 226, 0.03), transparent 25%);
+    background-color: hsl(224 71% 4%);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -20%, rgba(99, 102, 241, 0.08), transparent),
+      radial-gradient(ellipse 60% 40% at 100% 50%, rgba(56, 189, 248, 0.04), transparent);
     background-attachment: fixed;
   }
-  
-  ::selection { @apply bg-brand-blue/20 text-foreground; }
+
+  ::selection {
+    @apply bg-brand-blue/20 text-foreground;
+  }
+
+  /* Custom scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--text-muted) / 0.2);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--text-muted) / 0.35);
+  }
 }
 
 @layer components {
-  .skip-link { @apply sr-only fixed left-4 top-4 z-[100] rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white shadow-lg focus:not-sr-only focus:outline-none focus:ring-2 focus:ring-sky-300; }
-  .docs-content strong { @apply font-semibold text-slate-900 dark:text-slate-100; }
-  .docs-content :not(pre) > code { @apply break-words; }
+  /* Skip link */
+  .skip-link {
+    @apply sr-only fixed left-4 top-4 z-[100] rounded-lg bg-brand-blue px-4 py-2 text-sm font-medium text-white shadow-lg focus:not-sr-only focus:outline-none focus:ring-2 focus:ring-brand-blue/50;
+  }
+
+  /* Gradient text */
+  .text-gradient {
+    @apply bg-clip-text text-transparent;
+    background-image: linear-gradient(135deg, hsl(var(--brand-blue)), hsl(var(--brand-purple)));
+  }
+
+  .text-gradient-brand {
+    @apply bg-clip-text text-transparent;
+    background-image: linear-gradient(135deg, hsl(217 91% 60%), hsl(262 83% 58%), hsl(160 84% 39%));
+    background-size: 200% 200%;
+  }
+
+  /* Glass effect */
+  .glass {
+    @apply backdrop-blur-xl;
+    background: hsl(var(--background) / 0.7);
+    border: 1px solid hsl(var(--border) / 0.6);
+  }
+
+  .dark .glass {
+    background: hsl(var(--background) / 0.6);
+    border: 1px solid hsl(var(--border) / 0.4);
+  }
+
+  /* Gradient border effect (using pseudo element) */
+  .gradient-border {
+    position: relative;
+  }
+  .gradient-border::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(135deg, hsl(var(--brand-blue) / 0.3), hsl(var(--brand-purple) / 0.3), transparent);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  }
+  .gradient-border:hover::before {
+    opacity: 1;
+  }
+
+  /* Grain texture overlay */
+  .grain::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n' x='0' y='0'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+    pointer-events: none;
+    border-radius: inherit;
+    z-index: 1;
+    mix-blend-mode: overlay;
+  }
+
+  /* Documentation content styling */
+  .docs-content strong {
+    @apply font-semibold text-slate-900 dark:text-slate-100;
+  }
+  .docs-content :not(pre) > code {
+    @apply break-words rounded bg-slate-100 px-1.5 py-0.5 text-[0.875em] font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200;
+  }
+
+  /* Code syntax highlighting — Material-inspired */
   .docs-content .hljs-comment,
-  .docs-content .hljs-quote { color: #7c8aa5; }
+  .docs-content .hljs-quote { color: #637777; font-style: italic; }
   .docs-content .hljs-keyword,
   .docs-content .hljs-selector-tag,
   .docs-content .hljs-literal { color: #c792ea; }
@@ -67,4 +168,12 @@
   .docs-content .hljs-built_in,
   .docs-content .hljs-type { color: #ffcb6b; }
   .docs-content .hljs-params { color: #d6deeb; }
+  .docs-content .hljs-function { color: #82aaff; }
+  .docs-content .hljs-variable { color: #addb67; }
+
+  /* Shimmer button effect */
+  .shimmer-btn {
+    background-size: 200% 100%;
+    animation: shimmer 2.5s ease-in-out infinite;
+  }
 }

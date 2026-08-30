@@ -65,7 +65,7 @@ bookmarkRouter.delete(
   "/:topicId",
   requireAuth,
   asyncHandler(async (request, response) => {
-    const topicId = request.params.topicId;
+    const topicId = request.params.topicId as string;
     await prisma.bookmark.deleteMany({
       where: { userId: request.auth!.userId, topicId },
     });

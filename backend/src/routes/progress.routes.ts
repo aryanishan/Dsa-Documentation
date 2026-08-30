@@ -38,7 +38,7 @@ progressRouter.patch(
   validate(TopicIdParamsSchema, "params"),
   validate(UpdateProgressSchema),
   asyncHandler(async (request, response) => {
-    const { topicId } = request.params;
+    const topicId = request.params.topicId as string;
     const { percent, status } = request.body;
     const data: Record<string, unknown> = { lastReadAt: new Date() };
     if (percent !== undefined) data.percent = percent;

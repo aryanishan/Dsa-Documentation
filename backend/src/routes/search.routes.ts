@@ -12,7 +12,7 @@ searchRouter.get(
   "/",
   validate(SearchQuerySchema, "query"),
   asyncHandler(async (request, response) => {
-    const { q, type, page, limit } = request.query as { q: string; type: string; page?: number; limit?: number };
+    const { q, type, page, limit } = request.query as unknown as { q: string; type: string; page?: number; limit?: number };
     const { skip, take } = toPagination({ page: Number(page) || 1, limit: Number(limit) || 20 });
     const results: Array<{ kind: string; id: string; slug: string; title: string; summary: string; tags: string[]; category?: string; difficulty?: string }> = [];
 

@@ -44,7 +44,7 @@ problemRouter.get(
   validate(ProblemSlugParamsSchema, "params"),
   asyncHandler(async (request, response) => {
     const problem = await prisma.problem.findFirst({
-      where: { slug: request.params.slug, isPublished: true },
+      where: { slug: request.params.slug as string, isPublished: true },
       include: {
         testCases: {
           where: { isHidden: false },
@@ -83,7 +83,7 @@ problemRouter.patch(
   validate(UpdateProblemSchema),
   asyncHandler(async (request, response) => {
     const { testCases, ...problemData } = request.body;
-    const existing = await prisma.problem.findUnique({ where: { slug: request.params.slug } });
+    const existing = await prisma.problem.findUnique({ where: { slug: request.params.slug as string } });
     if (!existing) throw ApiError.notFound("Problem");
 
     if (testCases) {

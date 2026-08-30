@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { BookOpenCheck, CalendarClock, Clock3, Tag } from "lucide-react";
+import { CalendarClock, Clock3, Tag } from "lucide-react";
 import { compileMDX } from "next-mdx-remote/rsc";
 import { notFound } from "next/navigation";
 import rehypeHighlight from "rehype-highlight";
@@ -108,17 +108,35 @@ export default async function DocumentationPage({ params }: PageProps) {
     <>
       <ReadingProgress />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <div className="mx-auto grid max-w-[90rem] gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[15.5rem_minmax(0,1fr)] lg:px-8 xl:grid-cols-[15.5rem_minmax(0,1fr)_14rem] xl:gap-10">
+      <div className="mx-auto grid max-w-[90rem] gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[15.5rem_minmax(0,1fr)] lg:px-8 xl:grid-cols-[15.5rem_minmax(0,1fr)_14rem] xl:gap-12">
         <DocsSidebar groups={groups} currentSlug={doc.slug} />
         <article className="min-w-0 max-w-3xl">
           <DocsSidebar groups={groups} currentSlug={doc.slug} mobile />
           <Breadcrumbs category={doc.category} title={doc.title} />
-          <header className="border-b border-slate-200 pb-8 dark:border-slate-800">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500"><span className="rounded-full bg-sky-50 px-2.5 py-1 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">{doc.level}</span><span>{doc.category}</span></div>
-            <h1 className="mt-4 text-4xl font-bold tracking-[-0.035em] text-slate-950 sm:text-5xl dark:text-slate-50">{doc.title}</h1>
-            <p className="mt-4 max-w-2xl text-lg leading-8 text-slate-600 dark:text-slate-300">{doc.description}</p>
-            <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-500"><span className="inline-flex items-center gap-1.5"><Clock3 className="size-4" /> {doc.readingTime} min read</span><span className="inline-flex items-center gap-1.5"><CalendarClock className="size-4" /> Revision-friendly</span><span className="inline-flex items-center gap-1.5"><Tag className="size-4" /> {doc.tags.slice(0, 2).join(" · ")}</span></div>
+
+          <header className="border-b border-slate-200/60 pb-8 dark:border-slate-800/40">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold">
+              <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700 dark:bg-blue-950/30 dark:text-blue-300">{doc.level}</span>
+              <span className="text-slate-400 dark:text-slate-500">·</span>
+              <span className="text-slate-500 dark:text-slate-400">{doc.category}</span>
+            </div>
+            <h1 className="mt-5 font-display text-4xl font-bold tracking-[-0.03em] text-slate-950 sm:text-5xl dark:text-slate-50">
+              {doc.title}
+            </h1>
+            <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600 dark:text-slate-400">{doc.description}</p>
+            <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Clock3 className="size-4" /> {doc.readingTime} min read
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarClock className="size-4" /> Revision-friendly
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Tag className="size-4" /> {doc.tags.slice(0, 2).join(" · ")}
+              </span>
+            </div>
           </header>
+
           <div className="docs-content pt-2">{content}</div>
           <RelatedTopics topics={related} />
           <DocNavigation previous={previous} next={next} />
