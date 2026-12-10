@@ -138,6 +138,12 @@ export function outputMatches(actual: string | null, expected: string) {
 }
 
 export class Judge0Service {
+  supportsLocalInteractive(language: Language): boolean {
+    if (env.executionEngine === "local") return true;
+    if (env.executionEngine === "auto") return localRunnerService.supports(language);
+    return false;
+  }
+
   async run(input: RunInput): Promise<JudgeResult> {
     if (env.executionEngine === "local") {
       return localRunnerService.run(input);
