@@ -3,6 +3,7 @@
 import Editor from "@monaco-editor/react";
 import {
   ArrowLeft,
+  ArrowUpRight,
   Bookmark,
   BookmarkCheck,
   Check,
@@ -13,9 +14,11 @@ import {
   Eye,
   EyeOff,
   Lightbulb,
+  LoaderCircle,
   Play,
   RotateCcw,
   Send,
+  Sparkles,
   TerminalSquare,
   TimerReset,
   XCircle,
@@ -25,8 +28,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { type PracticeProblem, type PracticeLanguage } from "@/components/problems/problem-data";
-import { isProblemBookmarked, isProblemSolved, markProblemSolved, recordProblemActivity, toggleProblemBookmark } from "@/lib/user-session";
-import { ApiError, api } from "@/lib/api";
+import { getAccountSession, isProblemBookmarked, isProblemSolved, markProblemSolved, recordProblemActivity, toggleProblemBookmark } from "@/lib/user-session";
+import { ApiError, api, type AiFeedbackResponse } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type Verdict = "idle" | "running" | "accepted" | "wrong_answer" | "error";
@@ -66,6 +69,9 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
   const [solved, setSolved] = useState(false);
   const [hintsShown, setHintsShown] = useState(0);
   const [activeTab, setActiveTab] = useState<"description" | "submissions">("description");
+  const [aiFeedback, setAiFeedback] = useState<AiFeedbackResponse | null>(null);
+  const [aiFeedbackLoading, setAiFeedbackLoading] = useState(false);
+  const [aiFeedbackError, setAiFeedbackError] = useState<string | null>(null);
 
   useEffect(() => {
     setBookmarked(isProblemBookmarked(problem.slug));
@@ -78,6 +84,43 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
     setCode(problem.starterCode[next]);
   }
 
+  async function requestAiFeedback(params: {
+    token: string;
+    statusId: number;
+    statusDescription: string;
+    stdout: string | null;
+    stderr: string | null;
+    compileOutput: string | null;
+    sourceCode: string;
+  }) {
+    setAiFeedbackLoading(true);
+    setAiFeedbackError(null);
+    try {
+      const feedback = await api.ai.feedback(
+        {
+          problemTitle: problem.title,
+          problemSlug: problem.slug,
+          tags: problem.tags,
+          language: languageApiMap[language],
+          sourceCode: params.sourceCode,
+          statusId: params.statusId,
+          statusDescription: params.statusDescription,
+          stdout: params.stdout,
+          stderr: params.stderr,
+          compileOutput: params.compileOutput,
+        },
+        params.token,
+      );
+      setAiFeedback(feedback);
+    } catch (err) {
+      setAiFeedbackError(
+        err instanceof ApiError ? err.message : "Could not load AI feedback.",
+      );
+    } finally {
+      setAiFeedbackLoading(false);
+    }
+  }
+
   async function runCode() {
     if (!code.trim()) {
       setVerdict("error");
@@ -86,6 +129,9 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
     }
     setVerdict("running");
     setOutput("Compiling and running…");
+    setAiFeedback(null);
+    setAiFeedbackError(null);
+    setAiFeedbackLoading(false);
     try {
       const result = await api.code.execute({
         language: languageApiMap[language],
@@ -98,6 +144,25 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
       setOutput(out);
       setExecutionTime(result.time ? `${result.time} s` : null);
       setMemory(result.memory !== null ? `${result.memory} KB` : null);
+
+      const session = getAccountSession();
+      if (
+        session &&
+        session.mode === "remote" &&
+        session.token &&
+        result.status.id >= 5 &&
+        result.status.id <= 12
+      ) {
+        void requestAiFeedback({
+          token: session.token,
+          statusId: result.status.id,
+          statusDescription: result.status.description,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          compileOutput: result.compileOutput,
+          sourceCode: code,
+        });
+      }
     } catch (err) {
       setVerdict("error");
       setOutput(err instanceof ApiError ? err.message : "Could not reach the execution service.");
@@ -325,6 +390,53 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
                   Memory {memory ?? "—"}
                 </span>
               </div>
+
+              {(aiFeedbackLoading || aiFeedback || aiFeedbackError) && (
+                <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/25" aria-live="polite">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                      <Sparkles className="size-3.5" /> AI feedback
+                    </span>
+                    {aiFeedback?.note && (
+                      <Link
+                        href="/ai-coach"
+                        className="text-xs font-medium text-indigo-700 underline underline-offset-2 hover:text-indigo-900 dark:text-indigo-300 dark:hover:text-indigo-100"
+                      >
+                        Saved to notes
+                      </Link>
+                    )}
+                  </div>
+                  {aiFeedbackLoading && (
+                    <p className="mt-2 flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300">
+                      <LoaderCircle className="size-3.5 animate-spin" /> Analyzing failure and checking related notes…
+                    </p>
+                  )}
+                  {aiFeedbackError && (
+                    <p className="mt-2 text-xs text-rose-700 dark:text-rose-300">{aiFeedbackError}</p>
+                  )}
+                  {aiFeedback && (
+                    <div className="mt-2 space-y-3">
+                      <p className="whitespace-pre-wrap text-sm leading-6 text-slate-800 dark:text-slate-200">
+                        {aiFeedback.hint}
+                      </p>
+                      {aiFeedback.sources.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {aiFeedback.sources.map((source) => (
+                            <Link
+                              key={`${source.slug}-${source.heading}-${source.index ?? 0}`}
+                              href={source.url}
+                              className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-xs font-medium text-indigo-700 transition hover:bg-indigo-50 dark:border-indigo-800/70 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                            >
+                              {source.title}: {source.heading}
+                              <ArrowUpRight className="size-3" />
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
