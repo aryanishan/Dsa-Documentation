@@ -24,6 +24,10 @@ const rawEnvSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
   EXECUTION_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(12),
+  AI_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().trim().min(1).default("gemini-3.5-flash-lite"),
+  GEMINI_EMBEDDING_MODEL: z.string().trim().min(1).default("gemini-embedding-2"),
 });
 
 const parsed = rawEnvSchema.safeParse(process.env);
