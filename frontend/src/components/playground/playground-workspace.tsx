@@ -11,7 +11,6 @@ import {
   Minimize2,
   Play,
   RotateCcw,
-  Settings2,
   Square,
   TimerReset,
   Trash2,
@@ -19,6 +18,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { EditorAppearancePopover } from "@/components/ui/editor-appearance-popover";
+import { useEditorPreferences } from "@/components/ui/use-editor-preferences";
 import { ApiError, type InteractiveExitEvent, api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -209,13 +210,16 @@ export function PlaygroundWorkspace() {
   const [interactiveSessionId, setInteractiveSessionId] = useState<string | null>(null);
   const [executionTime, setExecutionTime] = useState<string | undefined>();
   const [memoryUsage, setMemoryUsage] = useState<string | undefined>();
-  const [fontSize, setFontSize] = useState(14);
-  const [minimap, setMinimap] = useState(false);
-  const [editorTheme, setEditorTheme] = useState<"vs-dark" | "light">("vs-dark");
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+
+  const {
+    preferences: editorPrefs,
+    resolvedFontFamily,
+    handleBeforeMount,
+    updatePreferences: updateEditorPrefs,
+  } = useEditorPreferences();
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
@@ -243,16 +247,14 @@ export function PlaygroundWorkspace() {
     }
   }, [interactiveSessionId, runState]);
 
-  // Hydrate from localStorage
+  // Hydrate code & language from localStorage
   useEffect(() => {
     try {
       const stored = window.localStorage.getItem(storageKey);
       if (!stored) return;
-      const saved = JSON.parse(stored) as { languageId?: string; code?: string; fontSize?: number; minimap?: boolean };
+      const saved = JSON.parse(stored) as { languageId?: string; code?: string };
       if (saved.languageId && languages.some((item) => item.id === saved.languageId)) setLanguageId(saved.languageId);
       if (typeof saved.code === "string") setCode(saved.code);
-      if (typeof saved.fontSize === "number") setFontSize(saved.fontSize);
-      if (typeof saved.minimap === "boolean") setMinimap(saved.minimap);
     } catch {
       window.localStorage.removeItem(storageKey);
     } finally {
@@ -260,11 +262,11 @@ export function PlaygroundWorkspace() {
     }
   }, []);
 
-  // Persist to localStorage
+  // Persist code & language to localStorage
   useEffect(() => {
     if (!hydrated) return;
-    window.localStorage.setItem(storageKey, JSON.stringify({ languageId, code, fontSize, minimap }));
-  }, [code, fontSize, hydrated, languageId, minimap]);
+    window.localStorage.setItem(storageKey, JSON.stringify({ languageId, code }));
+  }, [code, hydrated, languageId]);
 
   // Fullscreen listener
   useEffect(() => {
@@ -719,16 +721,7 @@ export function PlaygroundWorkspace() {
               <Button variant="ghost" size="icon" onClick={copyCode} aria-label="Copy code" title="Copy code"><>{copied ? <Check className="size-4 text-emerald-500" /> : <Clipboard className="size-4" />}</></Button>
               <Button variant="ghost" size="icon" onClick={downloadCode} aria-label="Download code" title="Download code"><Download className="size-4" /></Button>
               <Button variant="ghost" size="icon" onClick={() => setCode(language.starterCode)} aria-label="Reset code" title="Reset code"><RotateCcw className="size-4" /></Button>
-              <div className="relative">
-                <Button variant="ghost" size="icon" onClick={() => setSettingsOpen((current) => !current)} aria-label="Editor settings" aria-expanded={settingsOpen} title="Editor settings"><Settings2 className="size-4" /></Button>
-                {settingsOpen ? (
-                  <div className="absolute right-0 top-11 z-20 w-64 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-                    <div className="flex items-center justify-between gap-3 text-sm"><label htmlFor="font-size" className="font-medium text-slate-700 dark:text-slate-200">Font size</label><select id="font-size" value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950">{[12, 13, 14, 15, 16, 18].map((size) => <option key={size} value={size}>{size}px</option>)}</select></div>
-                    <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 text-sm text-slate-700 dark:text-slate-200"><span>Minimap</span><input type="checkbox" checked={minimap} onChange={(event) => setMinimap(event.target.checked)} className="size-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500" /></label>
-                    <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 text-sm text-slate-700 dark:text-slate-200"><span>Light editor</span><input type="checkbox" checked={editorTheme === "light"} onChange={(event) => setEditorTheme(event.target.checked ? "light" : "vs-dark")} className="size-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500" /></label>
-                  </div>
-                ) : null}
-              </div>
+              <EditorAppearancePopover preferences={editorPrefs} onChange={updateEditorPrefs} />
               <Button variant="ghost" size="icon" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Open fullscreen"} title={isFullscreen ? "Exit fullscreen" : "Open fullscreen"}>{isFullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}</Button>
             </div>
           </div>
@@ -740,20 +733,22 @@ export function PlaygroundWorkspace() {
               <Editor
                 height="100%"
                 language={language.monacoLanguage}
-                theme={editorTheme}
+                theme={editorPrefs.theme}
+                beforeMount={handleBeforeMount}
                 value={code}
                 onChange={(value) => setCode(value ?? "")}
                 options={{
                   automaticLayout: true,
-                  fontSize,
-                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                  fontSize: editorPrefs.fontSize,
+                  fontFamily: resolvedFontFamily,
+                  fontLigatures: editorPrefs.fontLigatures,
                   lineNumbers: "on",
-                  minimap: { enabled: minimap },
+                  minimap: { enabled: editorPrefs.minimap },
                   padding: { top: 16, bottom: 16 },
                   scrollBeyondLastLine: false,
                   smoothScrolling: true,
                   tabSize: 2,
-                  wordWrap: "on",
+                  wordWrap: editorPrefs.wordWrap,
                 }}
               />
             </div>
@@ -809,7 +804,11 @@ export function PlaygroundWorkspace() {
               </div>
 
               {/* Terminal content */}
-              <div ref={terminalRef} className="flex-1 overflow-y-auto px-4 py-2 font-mono text-[13px] leading-[1.6]">
+              <div
+                ref={terminalRef}
+                style={{ fontFamily: resolvedFontFamily }}
+                className="flex-1 overflow-y-auto px-4 py-2 text-[13px] leading-[1.6]"
+              >
                 <div className="whitespace-pre-wrap break-words">
                   {terminalChunks.map((chunk, index) => (
                     <span
@@ -839,8 +838,9 @@ export function PlaygroundWorkspace() {
                         onPaste={handleInputPaste}
                         style={{
                           width: `${Math.max(atLineStart ? 24 : 10, currentInput.length + 2)}ch`,
+                          fontFamily: resolvedFontFamily,
                         }}
-                        className="min-w-[6ch] max-w-full border-none bg-transparent p-0 font-mono text-[13px] leading-[1.6] text-[#569cd6] outline-none caret-[#aeafad] placeholder:text-[#555]"
+                        className="min-w-[6ch] max-w-full border-none bg-transparent p-0 text-[13px] leading-[1.6] text-[#569cd6] outline-none caret-[#aeafad] placeholder:text-[#555]"
                         placeholder={atLineStart ? "type input, Enter ↵ (Ctrl+D for EOF)" : ""}
                         autoFocus
                         spellCheck={false}
