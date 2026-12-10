@@ -1,28 +1,18 @@
-export type ProblemDifficulty = "Easy" | "Medium" | "Hard";
+import { additionalProblems, curatedProblemOverrides } from "./problem-catalog";
+import type {
+  PracticeLanguage,
+  PracticeProblem,
+  ProblemDifficulty,
+  ProblemExample,
+  ProblemTestCase,
+} from "./problem-types";
 
-export type PracticeLanguage = "JavaScript" | "Python" | "C++" | "Java";
-
-export type ProblemExample = {
-  input: string;
-  output: string;
-  explanation: string;
-};
-
-export type PracticeProblem = {
-  slug: string;
-  number: number;
-  title: string;
-  difficulty: ProblemDifficulty;
-  tags: string[];
-  acceptance: number;
-  solved?: boolean;
-  description: string;
-  constraints: string[];
-  examples: ProblemExample[];
-  hints: string[];
-  starterCode: Record<PracticeLanguage, string>;
-  timeLimit: string;
-  memoryLimit: string;
+export type {
+  PracticeLanguage,
+  PracticeProblem,
+  ProblemDifficulty,
+  ProblemExample,
+  ProblemTestCase,
 };
 
 const defaultStarter: Record<PracticeLanguage, string> = {
@@ -72,7 +62,7 @@ class Main {
 }`,
 };
 
-export const practiceProblems: PracticeProblem[] = [
+const rawPracticeProblems: PracticeProblem[] = [
   {
     slug: "add-two-numbers",
     number: 2,
@@ -7545,8 +7535,22 @@ export const practiceProblems: PracticeProblem[] = [
   },
 ];
 
+const mergedProblems: PracticeProblem[] = [
+  ...additionalProblems,
+  ...rawPracticeProblems.map((problem) => {
+    const patch = curatedProblemOverrides[problem.slug];
+    return patch ? { ...problem, ...patch } : problem;
+  }),
+];
 
-
+const seenSlugs = new Set<string>();
+export const practiceProblems: PracticeProblem[] = mergedProblems
+  .filter((problem) => {
+    if (seenSlugs.has(problem.slug)) return false;
+    seenSlugs.add(problem.slug);
+    return true;
+  })
+  .sort((a, b) => a.number - b.number);
 
 export function getPracticeProblem(slug: string) {
   return practiceProblems.find((problem) => problem.slug === slug);
