@@ -19,6 +19,33 @@ type RunInput = {
   memoryLimitKb?: number;
 };
 
+export type BatchTestCaseInput = {
+  input: string;
+  expectedOutput: string;
+  isHidden?: boolean;
+};
+
+export type BatchFailureInfo = {
+  index: number;
+  isHidden: boolean;
+  input?: string;
+  expectedOutput?: string;
+  actualOutput?: string;
+  statusDescription: string;
+  time: string | null;
+};
+
+export type BatchJudgeResult = {
+  status: { id: number; description: string };
+  passed: number;
+  total: number;
+  runtimeMs: number;
+  stdout: string | null;
+  stderr: string | null;
+  compileOutput: string | null;
+  firstFailure: BatchFailureInfo | null;
+};
+
 type SpawnResult = {
   stdout: string;
   stderr: string;
@@ -519,6 +546,164 @@ export class LocalRunnerService {
 
   async run(input: RunInput): Promise<JudgeResult> {
     return queue.enqueue(() => this.execute(input));
+  }
+
+  async runBatch(input: {
+    language: Language;
+    sourceCode: string;
+    testCases: BatchTestCaseInput[];
+    timeLimitMs?: number;
+  }): Promise<BatchJudgeResult> {
+    return queue.enqueue(() => this.executeBatch(input));
+  }
+
+  private async executeBatch(input: {
+    language: Language;
+    sourceCode: string;
+    testCases: BatchTestCaseInput[];
+    timeLimitMs?: number;
+  }): Promise<BatchJudgeResult> {
+    const started = Date.now();
+    const timeoutMs = Math.min(Math.max(input.timeLimitMs ?? DEFAULT_RUN_TIMEOUT_MS, 200), 10000);
+    const total = input.testCases.length;
+    const normalize = (value: string | null | undefined) => (value ?? "").replace(/\r\n/g, "\n").trim();
+
+    let runCmd = "";
+    let runArgs: string[] = [];
+    let cwd = "";
+    let cleanupDir: string | null = null;
+
+    try {
+      if (isCompiledLanguage(input.language)) {
+        const compiled = await compileAndCache(input.language, input.sourceCode);
+        if ("status" in compiled) {
+          return {
+            status: compiled.status,
+            passed: 0,
+            total,
+            runtimeMs: Date.now() - started,
+            stdout: null,
+            stderr: compiled.stderr,
+            compileOutput: compiled.compileOutput,
+            firstFailure: {
+              index: 1,
+              isHidden: Boolean(input.testCases[0]?.isHidden),
+              statusDescription: compiled.status.description,
+              time: null,
+            },
+          };
+        }
+        runCmd = compiled.runCmd;
+        runArgs = compiled.runArgs;
+        cwd = compiled.artifactDir;
+      } else {
+        const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "algonotes-batch-"));
+        cleanupDir = workDir;
+        cwd = workDir;
+
+        if (input.language === "JAVASCRIPT") {
+          const node = firstAvailable(["node"]);
+          if (!node) throw ApiError.badRequest("Node.js runtime is not installed locally.");
+          const file = path.join(workDir, "main.js");
+          await fsp.writeFile(file, input.sourceCode, "utf8");
+          runCmd = node;
+          runArgs = [file];
+        } else if (input.language === "TYPESCRIPT") {
+          const node = firstAvailable(["node"]);
+          if (!node) throw ApiError.badRequest("Node.js runtime is not installed locally.");
+          const file = path.join(workDir, "main.ts");
+          await fsp.writeFile(file, input.sourceCode, "utf8");
+          runCmd = node;
+          runArgs = [file];
+        } else if (input.language === "PYTHON") {
+          const python = firstAvailable(["python", "python3"]);
+          if (!python) throw ApiError.badRequest("Python runtime is not installed locally.");
+          const file = path.join(workDir, "main.py");
+          await fsp.writeFile(file, input.sourceCode, "utf8");
+          runCmd = python;
+          runArgs = [file];
+        } else {
+          throw ApiError.badRequest(`Local execution is not configured for ${input.language}.`);
+        }
+      }
+
+      const CHUNK_SIZE = 8;
+      let passed = 0;
+
+      for (let base = 0; base < total; base += CHUNK_SIZE) {
+        const slice = input.testCases.slice(base, base + CHUNK_SIZE);
+        const chunkResults = await Promise.all(
+          slice.map(async (tc, offset) => {
+            const res = await spawnWithTimeout(runCmd, runArgs, {
+              cwd,
+              stdin: tc.input,
+              timeoutMs,
+            });
+            const mapped = toExecutionResult(res);
+            const actual = normalize(mapped.stdout);
+            const expected = normalize(tc.expectedOutput);
+            const ok = mapped.status.id === 3 && actual === expected;
+            return {
+              index: base + offset + 1,
+              tc,
+              mapped,
+              actual,
+              expected,
+              ok,
+            };
+          }),
+        );
+
+        const firstFail = chunkResults.find((r) => !r.ok);
+        if (firstFail) {
+          passed += chunkResults.filter((r) => r.index < firstFail.index && r.ok).length;
+          const failStatus =
+            firstFail.mapped.status.id === 3
+              ? { id: 4, description: "Wrong Answer" }
+              : firstFail.mapped.status;
+          const hidden = Boolean(firstFail.tc.isHidden);
+          return {
+            status: failStatus,
+            passed,
+            total,
+            runtimeMs: Date.now() - started,
+            stdout: hidden ? null : firstFail.mapped.stdout,
+            stderr: firstFail.mapped.stderr,
+            compileOutput: firstFail.mapped.compileOutput,
+            firstFailure: {
+              index: firstFail.index,
+              isHidden: hidden,
+              ...(hidden
+                ? {}
+                : {
+                    input: firstFail.tc.input,
+                    expectedOutput: firstFail.expected,
+                    actualOutput: firstFail.actual,
+                  }),
+              statusDescription: failStatus.description,
+              time: firstFail.mapped.time,
+            },
+          };
+        }
+
+        passed += chunkResults.length;
+      }
+
+      return {
+        status: { id: 3, description: "Accepted" },
+        passed,
+        total,
+        runtimeMs: Date.now() - started,
+        stdout: null,
+        stderr: null,
+        compileOutput: null,
+        firstFailure: null,
+      };
+    } finally {
+      if (cleanupDir) {
+        await fsp.rm(cleanupDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
   }
 
   private async execute(input: RunInput): Promise<JudgeResult> {
