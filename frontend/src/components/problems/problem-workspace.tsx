@@ -37,6 +37,8 @@ import {
   type PracticeProblem,
 } from "@/components/problems/problem-data";
 import { Button } from "@/components/ui/button";
+import { EditorAppearancePopover } from "@/components/ui/editor-appearance-popover";
+import { useEditorPreferences } from "@/components/ui/use-editor-preferences";
 import {
   ApiError,
   api,
@@ -197,6 +199,13 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
   const [aiFeedback, setAiFeedback] = useState<AiFeedbackResponse | null>(null);
   const [aiFeedbackLoading, setAiFeedbackLoading] = useState(false);
   const [aiFeedbackError, setAiFeedbackError] = useState<string | null>(null);
+
+  const {
+    preferences: editorPrefs,
+    resolvedFontFamily,
+    handleBeforeMount,
+    updatePreferences: updateEditorPrefs,
+  } = useEditorPreferences();
 
   useEffect(() => {
     setBookmarked(isProblemBookmarked(problem.slug));
@@ -1006,6 +1015,11 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
                 >
                   <RotateCcw className="size-3.5" />
                 </Button>
+                <EditorAppearancePopover
+                  preferences={editorPrefs}
+                  onChange={updateEditorPrefs}
+                  className="[&>button]:size-7"
+                />
               </div>
             </div>
 
@@ -1013,20 +1027,22 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
               <Editor
                 height="100%"
                 language={monacoLanguageMap[language]}
-                theme="vs-dark"
+                theme={editorPrefs.theme}
+                beforeMount={handleBeforeMount}
                 value={code}
                 onChange={(v) => setCode(v ?? "")}
                 options={{
                   automaticLayout: true,
-                  fontSize: 13.5,
-                  fontFamily: "var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace",
+                  fontSize: editorPrefs.fontSize,
+                  fontFamily: resolvedFontFamily,
+                  fontLigatures: editorPrefs.fontLigatures,
                   lineNumbers: "on",
-                  minimap: { enabled: false },
+                  minimap: { enabled: editorPrefs.minimap },
                   padding: { top: 12, bottom: 12 },
                   scrollBeyondLastLine: false,
                   smoothScrolling: true,
                   tabSize: 2,
-                  wordWrap: "on",
+                  wordWrap: editorPrefs.wordWrap,
                 }}
               />
             </div>
