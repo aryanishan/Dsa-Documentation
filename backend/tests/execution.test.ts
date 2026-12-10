@@ -2,6 +2,7 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 
 import { app } from "../src/app";
+import { SUPPORTED_JUDGE_SLUGS, generateTestCasesForSlug } from "../src/lib/problem-test-generator";
 import { localRunnerService } from "../src/services/local-runner.service";
 
 describe("Local execution engine", () => {
@@ -60,4 +61,61 @@ describe("Local execution engine", () => {
       expect(errResult.compileOutput).toBeTruthy();
     });
   }
+
+  it("generates 500 deterministic test cases for every supported problem suite", () => {
+    expect(SUPPORTED_JUDGE_SLUGS).toHaveLength(51);
+    for (const slug of SUPPORTED_JUDGE_SLUGS) {
+      const cases = generateTestCasesForSlug(slug, 500);
+      expect(cases).toHaveLength(500);
+      expect(cases[0]?.isHidden).toBe(false);
+      expect(cases[499]?.isHidden).toBe(true);
+    }
+  });
+
+  it("judges POST /api/v1/executions/judge across 500 test cases for Two Sum", async () => {
+    const validSolution = `
+      const fs = require("fs");
+      const lines = fs.readFileSync(0, "utf8").trim().split(/\\r?\\n/);
+      const nums = lines[0].trim().split(/\\s+/).map(Number);
+      const target = Number(lines[1]);
+      const seen = new Map();
+      for (let i = 0; i < nums.length; i++) {
+        const need = target - nums[i];
+        if (seen.has(need)) {
+          console.log(seen.get(need) + " " + i);
+          break;
+        }
+        seen.set(nums[i], i);
+      }
+    `;
+
+    const passRes = await request(app)
+      .post("/api/v1/executions/judge")
+      .send({
+        problemSlug: "two-sum",
+        language: "javascript",
+        sourceCode: validSolution,
+      });
+
+    expect(passRes.status).toBe(200);
+    expect(passRes.body.status.id).toBe(3);
+    expect(passRes.body.passed).toBe(500);
+    expect(passRes.body.total).toBe(500);
+    expect(passRes.body.firstFailure).toBeNull();
+
+    const wrongRes = await request(app)
+      .post("/api/v1/executions/judge")
+      .send({
+        problemSlug: "two-sum",
+        language: "javascript",
+        sourceCode: `console.log("0 0");`,
+      });
+
+    expect(wrongRes.status).toBe(200);
+    expect(wrongRes.body.status.id).toBe(4);
+    expect(wrongRes.body.passed).toBe(0);
+    expect(wrongRes.body.total).toBe(500);
+    expect(wrongRes.body.firstFailure.index).toBe(1);
+    expect(wrongRes.body.firstFailure.expectedOutput).toBe("0 1");
+  }, 20000);
 });
