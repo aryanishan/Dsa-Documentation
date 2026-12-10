@@ -13,7 +13,16 @@ export function validate<T extends z.ZodTypeAny>(schema: T, location: RequestLoc
       return;
     }
 
-    (request as unknown as Record<string, unknown>)[location] = result.data;
+    if (location === "query") {
+      Object.defineProperty(request, "query", {
+        value: result.data,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    } else {
+      (request as unknown as Record<string, unknown>)[location] = result.data;
+    }
     next();
   };
 }
