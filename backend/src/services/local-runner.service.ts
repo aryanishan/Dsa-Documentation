@@ -135,7 +135,7 @@ function firstAvailable(candidates: string[]): string | null {
   return null;
 }
 
-function killProcessTree(pid: number | undefined) {
+export function killProcessTree(pid: number | undefined) {
   if (!pid) return;
   if (IS_WINDOWS) {
     try {
@@ -163,7 +163,7 @@ function killProcessTree(pid: number | undefined) {
 function spawnWithTimeout(
   command: string,
   args: string[],
-  options: { cwd: string; stdin?: string; timeoutMs: number },
+  options: { cwd: string; stdin?: string; timeoutMs: number; env?: NodeJS.ProcessEnv },
 ): Promise<SpawnResult> {
   return new Promise((resolve, reject) => {
     const started = process.hrtime.bigint();
@@ -172,6 +172,7 @@ function spawnWithTimeout(
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       detached: !IS_WINDOWS,
+      env: options.env ?? process.env,
     });
 
     const stdoutChunks: Buffer[] = [];
@@ -532,6 +533,70 @@ async function compileAndCache(language: Language, sourceCode: string): Promise<
   return task;
 }
 
+export type RunnableTarget = {
+  runCmd: string;
+  runArgs: string[];
+  cwd: string;
+  cleanupDir: string | null;
+  env?: NodeJS.ProcessEnv;
+};
+
+/** Compiles or stages source code for a single run, batch judge, or interactive terminal session. */
+export async function prepareRunnableTarget(
+  language: Language,
+  sourceCode: string,
+  tempPrefix = "algonotes-run-",
+): Promise<RunnableTarget | JudgeResult> {
+  if (isCompiledLanguage(language)) {
+    const compiled = await compileAndCache(language, sourceCode);
+    if ("status" in compiled) return compiled;
+    return {
+      runCmd: compiled.runCmd,
+      runArgs: compiled.runArgs,
+      cwd: compiled.artifactDir,
+      cleanupDir: null,
+    };
+  }
+
+  const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), tempPrefix));
+  try {
+    if (language === "JAVASCRIPT") {
+      const node = firstAvailable(["node"]);
+      if (!node) throw ApiError.badRequest("Node.js runtime is not installed locally.");
+      const file = path.join(workDir, "main.js");
+      await fsp.writeFile(file, sourceCode, "utf8");
+      return { runCmd: node, runArgs: [file], cwd: workDir, cleanupDir: workDir };
+    }
+
+    if (language === "TYPESCRIPT") {
+      const node = firstAvailable(["node"]);
+      if (!node) throw ApiError.badRequest("Node.js runtime is not installed locally.");
+      const file = path.join(workDir, "main.ts");
+      await fsp.writeFile(file, sourceCode, "utf8");
+      return { runCmd: node, runArgs: [file], cwd: workDir, cleanupDir: workDir };
+    }
+
+    if (language === "PYTHON") {
+      const python = firstAvailable(["python", "python3"]);
+      if (!python) throw ApiError.badRequest("Python runtime is not installed locally.");
+      const file = path.join(workDir, "main.py");
+      await fsp.writeFile(file, sourceCode, "utf8");
+      return {
+        runCmd: python,
+        runArgs: ["-u", file],
+        cwd: workDir,
+        cleanupDir: workDir,
+        env: { ...process.env, PYTHONUNBUFFERED: "1" },
+      };
+    }
+
+    throw ApiError.badRequest(`Local execution is not configured for ${language}.`);
+  } catch (error) {
+    await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 export class LocalRunnerService {
   supports(language: Language): boolean {
     return resolveRuntime(language);
@@ -572,60 +637,32 @@ export class LocalRunnerService {
     let runArgs: string[] = [];
     let cwd = "";
     let cleanupDir: string | null = null;
+    let env: NodeJS.ProcessEnv | undefined;
 
     try {
-      if (isCompiledLanguage(input.language)) {
-        const compiled = await compileAndCache(input.language, input.sourceCode);
-        if ("status" in compiled) {
-          return {
-            status: compiled.status,
-            passed: 0,
-            total,
-            runtimeMs: Date.now() - started,
-            stdout: null,
-            stderr: compiled.stderr,
-            compileOutput: compiled.compileOutput,
-            firstFailure: {
-              index: 1,
-              isHidden: Boolean(input.testCases[0]?.isHidden),
-              statusDescription: compiled.status.description,
-              time: null,
-            },
-          };
-        }
-        runCmd = compiled.runCmd;
-        runArgs = compiled.runArgs;
-        cwd = compiled.artifactDir;
-      } else {
-        const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "algonotes-batch-"));
-        cleanupDir = workDir;
-        cwd = workDir;
-
-        if (input.language === "JAVASCRIPT") {
-          const node = firstAvailable(["node"]);
-          if (!node) throw ApiError.badRequest("Node.js runtime is not installed locally.");
-          const file = path.join(workDir, "main.js");
-          await fsp.writeFile(file, input.sourceCode, "utf8");
-          runCmd = node;
-          runArgs = [file];
-        } else if (input.language === "TYPESCRIPT") {
-          const node = firstAvailable(["node"]);
-          if (!node) throw ApiError.badRequest("Node.js runtime is not installed locally.");
-          const file = path.join(workDir, "main.ts");
-          await fsp.writeFile(file, input.sourceCode, "utf8");
-          runCmd = node;
-          runArgs = [file];
-        } else if (input.language === "PYTHON") {
-          const python = firstAvailable(["python", "python3"]);
-          if (!python) throw ApiError.badRequest("Python runtime is not installed locally.");
-          const file = path.join(workDir, "main.py");
-          await fsp.writeFile(file, input.sourceCode, "utf8");
-          runCmd = python;
-          runArgs = [file];
-        } else {
-          throw ApiError.badRequest(`Local execution is not configured for ${input.language}.`);
-        }
+      const target = await prepareRunnableTarget(input.language, input.sourceCode, "algonotes-batch-");
+      if ("status" in target) {
+        return {
+          status: target.status,
+          passed: 0,
+          total,
+          runtimeMs: Date.now() - started,
+          stdout: null,
+          stderr: target.stderr,
+          compileOutput: target.compileOutput,
+          firstFailure: {
+            index: 1,
+            isHidden: Boolean(input.testCases[0]?.isHidden),
+            statusDescription: target.status.description,
+            time: null,
+          },
+        };
       }
+      runCmd = target.runCmd;
+      runArgs = target.runArgs;
+      cwd = target.cwd;
+      cleanupDir = target.cleanupDir;
+      env = target.env;
 
       const CHUNK_SIZE = 8;
       let passed = 0;
@@ -638,6 +675,7 @@ export class LocalRunnerService {
               cwd,
               stdin: tc.input,
               timeoutMs,
+              env,
             });
             const mapped = toExecutionResult(res);
             const actual = normalize(mapped.stdout);
@@ -708,53 +746,23 @@ export class LocalRunnerService {
 
   private async execute(input: RunInput): Promise<JudgeResult> {
     const timeoutMs = Math.min(Math.max(input.timeLimitMs ?? DEFAULT_RUN_TIMEOUT_MS, 200), 10000);
-
-    if (isCompiledLanguage(input.language)) {
-      const compiled = await compileAndCache(input.language, input.sourceCode);
-      if ("status" in compiled) {
-        return compiled;
-      }
-
-      const res = await spawnWithTimeout(compiled.runCmd, compiled.runArgs, {
-        cwd: compiled.artifactDir,
-        stdin: input.stdin,
-        timeoutMs,
-      });
-      return toExecutionResult(res);
+    const target = await prepareRunnableTarget(input.language, input.sourceCode, "algonotes-run-");
+    if ("status" in target) {
+      return target;
     }
 
-    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "algonotes-run-"));
     try {
-      if (input.language === "JAVASCRIPT") {
-        const node = firstAvailable(["node"]);
-        if (!node) throw ApiError.badRequest("Node.js runtime is not installed locally.");
-        const file = path.join(workDir, "main.js");
-        await fsp.writeFile(file, input.sourceCode, "utf8");
-        const res = await spawnWithTimeout(node, [file], { cwd: workDir, stdin: input.stdin, timeoutMs });
-        return toExecutionResult(res);
-      }
-
-      if (input.language === "TYPESCRIPT") {
-        const node = firstAvailable(["node"]);
-        if (!node) throw ApiError.badRequest("Node.js runtime is not installed locally.");
-        const file = path.join(workDir, "main.ts");
-        await fsp.writeFile(file, input.sourceCode, "utf8");
-        const res = await spawnWithTimeout(node, [file], { cwd: workDir, stdin: input.stdin, timeoutMs });
-        return toExecutionResult(res);
-      }
-
-      if (input.language === "PYTHON") {
-        const python = firstAvailable(["python", "python3"]);
-        if (!python) throw ApiError.badRequest("Python runtime is not installed locally.");
-        const file = path.join(workDir, "main.py");
-        await fsp.writeFile(file, input.sourceCode, "utf8");
-        const res = await spawnWithTimeout(python, [file], { cwd: workDir, stdin: input.stdin, timeoutMs });
-        return toExecutionResult(res);
-      }
-
-      throw ApiError.badRequest(`Local execution is not configured for ${input.language}.`);
+      const res = await spawnWithTimeout(target.runCmd, target.runArgs, {
+        cwd: target.cwd,
+        stdin: input.stdin,
+        timeoutMs,
+        env: target.env,
+      });
+      return toExecutionResult(res);
     } finally {
-      await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+      if (target.cleanupDir) {
+        await fsp.rm(target.cleanupDir, { recursive: true, force: true }).catch(() => undefined);
+      }
     }
   }
 }
