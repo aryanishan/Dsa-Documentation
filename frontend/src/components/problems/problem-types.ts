@@ -28,6 +28,7 @@ export type PracticeProblem = {
   hints: string[];
   starterCode: Record<PracticeLanguage, string>;
   testCases?: ProblemTestCase[];
+  testCaseCount?: number;
   timeLimit: string;
   memoryLimit: string;
 };
