@@ -70,7 +70,7 @@ export function DashboardClient() {
           <Button asChild><Link href={`/problems/${nextProblem.slug}`}>Continue practice <ArrowUpRight className="ml-2 size-4" /></Link></Button>
         </header>
 
-        {!hydrated || session ? null : <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900 dark:border-sky-900/70 dark:bg-sky-950/30 dark:text-sky-100 sm:flex-row sm:items-center sm:justify-between"><span><strong>Keep this progress across sessions.</strong> Sign in to save your learning profile beyond this browser.</span><Button asChild variant="outline" size="sm" className="border-sky-200 bg-white dark:border-sky-900 dark:bg-slate-950"><Link href="/login">Sign in</Link></Button></div>}
+        {!hydrated || (session && session.mode === "remote") ? null : <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900 dark:border-sky-900/70 dark:bg-sky-950/30 dark:text-sky-100 sm:flex-row sm:items-center sm:justify-between"><span><strong>Keep this progress across sessions.</strong> Sign in to save your learning profile beyond this browser.</span><Button asChild variant="outline" size="sm" className="border-sky-200 bg-white dark:border-sky-900 dark:bg-slate-950"><Link href="/login">Sign in</Link></Button></div>}
 
         <section className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Learning statistics">
           <MetricCard icon={Trophy} label="Problems solved" value={String(solvedSet.size)} detail={`of ${practiceProblems.length} in your practice set`} tone="sky" />
