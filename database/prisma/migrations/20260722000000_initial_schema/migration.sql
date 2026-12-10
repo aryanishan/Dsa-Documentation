@@ -185,10 +185,19 @@ CREATE INDEX "Submission_userId_createdAt_idx" ON "Submission"("userId", "create
 CREATE INDEX "Submission_problemId_status_idx" ON "Submission"("problemId", "status");
 
 -- Full-text indexes support relevance-ranked documentation and practice search.
+CREATE OR REPLACE FUNCTION immutable_array_to_string(arr TEXT[], sep TEXT)
+RETURNS TEXT
+LANGUAGE SQL
+IMMUTABLE
+STRICT
+AS $$
+  SELECT array_to_string(arr, sep);
+$$;
+
 CREATE INDEX "Topic_full_text_search_idx"
-  ON "Topic" USING GIN (to_tsvector('english', coalesce("title", '') || ' ' || coalesce("summary", '') || ' ' || coalesce("content", '') || ' ' || array_to_string("tags", ' ')));
+  ON "Topic" USING GIN (to_tsvector('english', coalesce("title", '') || ' ' || coalesce("summary", '') || ' ' || coalesce("content", '') || ' ' || coalesce(immutable_array_to_string("tags", ' '), '')));
 CREATE INDEX "Problem_full_text_search_idx"
-  ON "Problem" USING GIN (to_tsvector('english', coalesce("title", '') || ' ' || coalesce("statement", '') || ' ' || array_to_string("tags", ' ')));
+  ON "Problem" USING GIN (to_tsvector('english', coalesce("title", '') || ' ' || coalesce("statement", '') || ' ' || coalesce(immutable_array_to_string("tags", ' '), '')));
 CREATE INDEX "CodeExample_full_text_search_idx"
   ON "CodeExample" USING GIN (to_tsvector('english', coalesce("title", '') || ' ' || coalesce("code", '')));
 
