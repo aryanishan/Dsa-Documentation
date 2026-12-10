@@ -3,7 +3,7 @@ import type { Language, SubmissionStatus } from "@prisma/client";
 import { env } from "../config/env";
 import { ApiError } from "../utils/api-error";
 import { ExecutionQueue } from "./execution-queue.service";
-import { localRunnerService } from "./local-runner.service";
+import { localRunnerService, type BatchJudgeResult, type BatchTestCaseInput } from "./local-runner.service";
 
 const defaultLanguageIds: Record<Language, number> = {
   C: 50,
@@ -146,6 +146,89 @@ export class Judge0Service {
       return localRunnerService.run(input);
     }
     return queue.enqueue(() => this.execute(input));
+  }
+
+  async judgeBatch(input: {
+    language: Language;
+    sourceCode: string;
+    testCases: BatchTestCaseInput[];
+    timeLimitMs?: number;
+  }): Promise<BatchJudgeResult> {
+    if (env.executionEngine === "local") {
+      return localRunnerService.runBatch(input);
+    }
+    if (env.executionEngine === "auto" && localRunnerService.supports(input.language)) {
+      return localRunnerService.runBatch(input);
+    }
+
+    const started = Date.now();
+    const cases = input.testCases.slice(0, 20);
+    let passed = 0;
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const tc = cases[i]!;
+      const res = await queue.enqueue(() =>
+        this.execute({
+          language: input.language,
+          sourceCode: input.sourceCode,
+          stdin: tc.input,
+          timeLimitMs: input.timeLimitMs,
+        }),
+      );
+
+      if (res.status.id !== 3) {
+        const hidden = Boolean(tc.isHidden);
+        return {
+          status: res.status,
+          passed,
+          total: cases.length,
+          runtimeMs: Date.now() - started,
+          stdout: hidden ? null : res.stdout,
+          stderr: res.stderr,
+          compileOutput: res.compileOutput,
+          firstFailure: {
+            index: i + 1,
+            isHidden: hidden,
+            ...(hidden ? {} : { input: tc.input, expectedOutput: tc.expectedOutput.trim(), actualOutput: (res.stdout ?? "").trim() }),
+            statusDescription: res.status.description,
+            time: res.time,
+          },
+        };
+      }
+
+      if (!outputMatches(res.stdout, tc.expectedOutput)) {
+        const hidden = Boolean(tc.isHidden);
+        return {
+          status: { id: 4, description: "Wrong Answer" },
+          passed,
+          total: cases.length,
+          runtimeMs: Date.now() - started,
+          stdout: hidden ? null : res.stdout,
+          stderr: res.stderr,
+          compileOutput: res.compileOutput,
+          firstFailure: {
+            index: i + 1,
+            isHidden: hidden,
+            ...(hidden ? {} : { input: tc.input, expectedOutput: tc.expectedOutput.trim(), actualOutput: (res.stdout ?? "").trim() }),
+            statusDescription: "Wrong Answer",
+            time: res.time,
+          },
+        };
+      }
+
+      passed += 1;
+    }
+
+    return {
+      status: { id: 3, description: "Accepted" },
+      passed,
+      total: cases.length,
+      runtimeMs: Date.now() - started,
+      stdout: null,
+      stderr: null,
+      compileOutput: null,
+      firstFailure: null,
+    };
   }
 
   private async execute(input: RunInput): Promise<JudgeResult> {
