@@ -7536,10 +7536,15 @@ const rawPracticeProblems: PracticeProblem[] = [
 ];
 
 const mergedProblems: PracticeProblem[] = [
-  ...additionalProblems,
+  ...additionalProblems.map((problem) => ({
+    ...problem,
+    testCaseCount: problem.testCaseCount ?? 500,
+  })),
   ...rawPracticeProblems.map((problem) => {
     const patch = curatedProblemOverrides[problem.slug];
-    return patch ? { ...problem, ...patch } : problem;
+    return patch
+      ? { ...problem, ...patch, testCaseCount: patch.testCases ? 500 : problem.testCaseCount }
+      : problem;
   }),
 ];
 
