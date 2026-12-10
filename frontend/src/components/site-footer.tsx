@@ -1,67 +1,89 @@
-import { BookOpen, Code2, Github, Trophy, Twitter } from "lucide-react";
+import { Code2, Sparkles, Trophy } from "lucide-react";
 import Link from "next/link";
 
 export function SiteFooter() {
   return (
-    <footer className="relative border-t border-slate-200/60 bg-gradient-to-b from-white to-slate-50 dark:border-slate-800/40 dark:from-slate-950 dark:to-slate-950/80">
-      {/* Subtle top gradient line */}
-      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-blue-500/20 to-transparent" />
-
+    <footer className="border-t border-zinc-200/80 bg-white dark:border-zinc-800/80 dark:bg-[#09090b]">
       <div className="mx-auto max-w-[90rem] px-4 sm:px-6 lg:px-8">
-        <div className="grid gap-10 py-12 md:grid-cols-[1.5fr_repeat(3,.8fr)]">
+        <div className="grid gap-10 py-12 md:grid-cols-[1.6fr_repeat(3,1fr)]">
           {/* Brand */}
           <div>
-            <Link href="/" className="inline-flex items-center gap-2.5 font-display font-bold text-slate-950 dark:text-slate-50">
-              <span className="grid size-7 place-items-center rounded-lg bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-600 text-white shadow-sm">
-                <BookOpen className="size-3.5" />
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2.5 font-display font-bold tracking-tight text-zinc-950 dark:text-zinc-50"
+            >
+              <span className="grid size-7 place-items-center rounded-lg border border-zinc-200 bg-zinc-950 text-white dark:border-zinc-700 dark:bg-white dark:text-zinc-950">
+                <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M8 7l-4 5 4 5" />
+                  <path d="M16 7l4 5-4 5" />
+                  <path d="M13 5l-2 14" />
+                </svg>
               </span>
               AlgoNotes
             </Link>
-            <p className="mt-3 max-w-xs text-sm leading-6 text-slate-500 dark:text-slate-400">
-              A focused workspace for learning concepts, writing code, and building interview-ready instincts.
+            <p className="mt-3 max-w-xs text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+              Engineering-grade DSA documentation, fast multi-language execution, and grounded AI coaching in one workspace.
             </p>
-            <div className="mt-5 flex items-center gap-3">
-              <a href="#" className="text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300" aria-label="Twitter"><Twitter className="size-4" /></a>
-              <a href="#" className="text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300" aria-label="GitHub"><Github className="size-4" /></a>
-            </div>
           </div>
 
           {/* Learn */}
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-400 dark:text-slate-500">Learn</p>
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400 dark:text-zinc-500">
+              Learn
+            </p>
             <div className="mt-4 grid gap-2.5 text-sm">
-              <Link href="/docs/arrays" className="text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50">Documentation</Link>
-              <Link href="/roadmap" className="text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50">Roadmap</Link>
-              <Link href="/search" className="text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50">Search topics</Link>
+              <Link href="/docs/arrays" className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                Documentation
+              </Link>
+              <Link href="/roadmap" className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                Roadmap
+              </Link>
+              <Link href="/search" className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                Search topics
+              </Link>
             </div>
           </div>
 
           {/* Practice */}
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-400 dark:text-slate-500">Practice</p>
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400 dark:text-zinc-500">
+              Workspace
+            </p>
             <div className="mt-4 grid gap-2.5 text-sm">
-              <Link href="/playground" className="inline-flex items-center gap-1.5 text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50"><Code2 className="size-3.5" /> Playground</Link>
-              <Link href="/problems" className="inline-flex items-center gap-1.5 text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50"><Trophy className="size-3.5" /> Problems</Link>
-              <Link href="/bookmarks" className="text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50">Bookmarks</Link>
+              <Link href="/playground" className="inline-flex items-center gap-1.5 text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                <Code2 className="size-3.5 text-zinc-400" /> Playground
+              </Link>
+              <Link href="/problems" className="inline-flex items-center gap-1.5 text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                <Trophy className="size-3.5 text-zinc-400" /> Problems
+              </Link>
+              <Link href="/ai-coach" className="inline-flex items-center gap-1.5 text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                <Sparkles className="size-3.5 text-zinc-400" /> AI Coach
+              </Link>
             </div>
           </div>
 
           {/* Account */}
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-400 dark:text-slate-500">Account</p>
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400 dark:text-zinc-500">
+              Account
+            </p>
             <div className="mt-4 grid gap-2.5 text-sm">
-              <Link href="/login" className="text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50">Sign in</Link>
-              <Link href="/register" className="text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50">Create account</Link>
-              <Link href="/about" className="text-slate-600 transition-colors hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-50">About</Link>
+              <Link href="/dashboard" className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                Dashboard
+              </Link>
+              <Link href="/profile" className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                Profile
+              </Link>
+              <Link href="/about" className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50">
+                About
+              </Link>
             </div>
           </div>
         </div>
 
-        {/* Bottom bar */}
-        <div className="border-t border-slate-200/60 py-6 dark:border-slate-800/40">
-          <p className="text-center text-xs text-slate-400 dark:text-slate-500">
-            &copy; {new Date().getFullYear()} AlgoNotes. Built for deliberate practice, quick revision, and better interviews.
-          </p>
+        <div className="flex flex-col items-center justify-between gap-2 border-t border-zinc-200/80 py-6 text-xs text-zinc-400 sm:flex-row dark:border-zinc-800/80 dark:text-zinc-500">
+          <p>&copy; {new Date().getFullYear()} AlgoNotes.</p>
+          <p className="font-mono text-[11px]">Built for deliberate practice and technical mastery.</p>
         </div>
       </div>
     </footer>
