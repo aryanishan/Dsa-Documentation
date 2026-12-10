@@ -1,4 +1,4 @@
-import { BookOpen, Code2, LayoutDashboard, LogIn, Menu, Route, Trophy, X } from "lucide-react";
+import { BookOpen, Code2, LayoutDashboard, LogIn, Menu, Route, Sparkles, Trophy, X } from "lucide-react";
 import Link from "next/link";
 
 import { SearchDialog } from "@/components/search-dialog";
@@ -11,6 +11,7 @@ export function SiteHeader({ documents }: { documents: SearchDocument[] }) {
     { href: "/roadmap", label: "Roadmap", icon: Route },
     { href: "/playground", label: "Playground", icon: Code2 },
     { href: "/problems", label: "Problems", icon: Trophy },
+    { href: "/ai-coach", label: "AI Coach", icon: Sparkles },
   ];
 
   return (
