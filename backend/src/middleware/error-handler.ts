@@ -13,6 +13,20 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
 
   if (error instanceof ApiError) {
     appError = error;
+  } else if (error instanceof Prisma.PrismaClientInitializationError) {
+    appError = new ApiError(
+      503,
+      "Database service is unavailable. Make sure PostgreSQL is running.",
+      "DATABASE_UNAVAILABLE",
+    );
+    if (env.NODE_ENV !== "test") console.error(error);
+  } else if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P1001") {
+    appError = new ApiError(
+      503,
+      "Database service is unavailable. Make sure PostgreSQL is running.",
+      "DATABASE_UNAVAILABLE",
+    );
+    if (env.NODE_ENV !== "test") console.error(error);
   } else if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
     appError = ApiError.conflict("A record with this value already exists.");
   } else if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
