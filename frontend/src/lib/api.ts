@@ -4,6 +4,13 @@
  * remain confined to the backend service.
  */
 
+import {
+  clearAccountSession,
+  getAccountSession,
+  normaliseAccountUser,
+  saveAccountSession,
+} from "@/lib/user-session";
+
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1").replace(/\/$/, "");
 
 export class ApiError extends Error {
@@ -21,10 +28,72 @@ export type ApiRequestOptions = Omit<RequestInit, "body" | "headers"> & {
   body?: unknown;
   token?: string;
   headers?: HeadersInit;
+  skipRefresh?: boolean;
 };
 
+export type AuthResponse = {
+  token: string;
+  accessToken?: string;
+  refreshToken?: string;
+  user: unknown;
+};
+
+let inFlightRefresh: Promise<string | null> | null = null;
+
+async function refreshSessionToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const session = getAccountSession();
+  if (!session || session.mode !== "remote" || !session.refreshToken) {
+    return null;
+  }
+
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+
+  inFlightRefresh = (async () => {
+    try {
+      const response = await fetch(`${API_URL}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: session.refreshToken }),
+      });
+      if (!response.ok) {
+        clearAccountSession();
+        return null;
+      }
+
+      const data = (await response.json()) as AuthResponse;
+      const nextToken = data.accessToken || data.token;
+      if (!nextToken) {
+        clearAccountSession();
+        return null;
+      }
+
+      const nextUser = normaliseAccountUser(data.user, {
+        name: session.user.name,
+        email: session.user.email,
+      });
+      saveAccountSession({
+        token: nextToken,
+        refreshToken: data.refreshToken ?? session.refreshToken,
+        mode: "remote",
+        user: nextUser,
+        createdAt: session.createdAt,
+      });
+      return nextToken;
+    } catch {
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
+}
+
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { body, token, headers, ...init } = options;
+  const { body, token, headers, skipRefresh, ...init } = options;
   const response = await fetch(`${API_URL}${path.startsWith("/") ? path : `/${path}`}`, {
     ...init,
     headers: {
@@ -35,16 +104,45 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
+  if (response.status === 401 && token && !skipRefresh && !path.startsWith("/auth/")) {
+    const refreshedToken = await refreshSessionToken();
+    if (refreshedToken) {
+      return apiRequest<T>(path, { ...options, token: refreshedToken, skipRefresh: true });
+    }
+  }
+
   const payload: unknown = response.headers.get("content-type")?.includes("application/json")
     ? await response.json()
     : null;
 
   if (!response.ok) {
-    const message = isApiMessage(payload) ? payload.message : `Request failed with status ${response.status}`;
+    const message = formatApiErrorMessage(payload, response.status);
     throw new ApiError(message, response.status, payload);
   }
 
   return payload as T;
+}
+
+function formatApiErrorMessage(payload: unknown, status: number): string {
+  if (!isApiMessage(payload)) {
+    return `Request failed with status ${status}`;
+  }
+
+  if (typeof payload === "object" && payload !== null && "details" in payload) {
+    const details = (payload as { details?: unknown }).details;
+    if (details && typeof details === "object" && "fieldErrors" in details) {
+      const fieldErrors = (details as { fieldErrors?: Record<string, unknown> }).fieldErrors;
+      if (fieldErrors && typeof fieldErrors === "object") {
+        for (const [field, messages] of Object.entries(fieldErrors)) {
+          if (Array.isArray(messages) && typeof messages[0] === "string" && messages[0].trim()) {
+            return `${field}: ${messages[0]}`;
+          }
+        }
+      }
+    }
+  }
+
+  return payload.message;
 }
 
 function isApiMessage(value: unknown): value is { message: string } {
@@ -107,8 +205,19 @@ export type AiFeedbackResponse = {
 
 export const api = {
   auth: {
-    signIn: (input: { email: string; password: string }) => apiRequest<{ token: string; user: unknown }>("/auth/login", { method: "POST", body: input }),
-    signUp: (input: { name: string; email: string; password: string }) => apiRequest<{ token: string; user: unknown }>("/auth/register", { method: "POST", body: input }),
+    signIn: (input: { email: string; password: string }) =>
+      apiRequest<AuthResponse>("/auth/login", { method: "POST", body: input }),
+    signUp: (input: { name: string; email: string; password: string }) =>
+      apiRequest<AuthResponse>("/auth/register", { method: "POST", body: input }),
+    refresh: (input: { refreshToken: string }) =>
+      apiRequest<AuthResponse>("/auth/refresh", { method: "POST", body: input, skipRefresh: true }),
+    logout: (token?: string, refreshToken?: string) =>
+      apiRequest<{ message: string }>("/auth/logout", {
+        method: "POST",
+        token,
+        body: refreshToken ? { refreshToken } : undefined,
+        skipRefresh: true,
+      }),
   },
   code: {
     execute: (input: { language: string; sourceCode: string; stdin?: string }) => apiRequest<{ stdout: string | null; stderr: string | null; compileOutput: string | null; time: string | null; memory: number | null; status: { id: number; description: string } }>("/executions", { method: "POST", body: input }),
