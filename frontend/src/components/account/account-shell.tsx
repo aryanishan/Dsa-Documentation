@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
 import { clearAccountSession, getAccountSession, subscribeToAccountState, type AccountSession } from "@/lib/user-session";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +38,9 @@ export function AccountShell({ active, children }: { active: AccountSection; chi
   const [mobileOpen, setMobileOpen] = useState(false);
 
   function signOut() {
+    if (session?.mode === "remote" && session.token) {
+      void api.auth.logout(session.token, session.refreshToken).catch(() => undefined);
+    }
     clearAccountSession();
     setMobileOpen(false);
     router.push("/");
