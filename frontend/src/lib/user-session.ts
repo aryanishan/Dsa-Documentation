@@ -10,6 +10,7 @@ export type AccountUser = {
 
 export type AccountSession = {
   token: string;
+  refreshToken?: string;
   mode: "remote" | "local";
   user: AccountUser;
   createdAt: string;
@@ -85,12 +86,14 @@ export function normaliseAccountUser(value: unknown, fallback: Pick<AccountUser,
 
 export function getAccountSession(): AccountSession | null {
   if (!canUseBrowserStorage()) return null;
-  const candidate = readJson<Partial<AccountSession> | null>(window.sessionStorage, SESSION_KEY, null);
+  const fromLocal = readJson<Partial<AccountSession> | null>(window.localStorage, SESSION_KEY, null);
+  const candidate = fromLocal ?? readJson<Partial<AccountSession> | null>(window.sessionStorage, SESSION_KEY, null);
   if (!candidate || typeof candidate.token !== "string" || !candidate.user) return null;
 
   const user = normaliseAccountUser(candidate.user, { name: "Learner", email: "learner@algonotes.local" });
   return {
     token: candidate.token,
+    refreshToken: typeof candidate.refreshToken === "string" ? candidate.refreshToken : undefined,
     mode: candidate.mode === "remote" ? "remote" : "local",
     user,
     createdAt: stringValue(candidate.createdAt, new Date().toISOString()),
@@ -99,8 +102,13 @@ export function getAccountSession(): AccountSession | null {
 
 export function saveAccountSession(session: AccountSession) {
   if (!canUseBrowserStorage()) return;
-  writeJson(window.sessionStorage, SESSION_KEY, session);
+  writeJson(window.localStorage, SESSION_KEY, session);
   writeJson(window.localStorage, PROFILE_KEY, session.user);
+  try {
+    window.sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
   notifyStateChange();
 }
 
@@ -126,6 +134,7 @@ export function createLocalSession(input: { name?: string; email: string }): Acc
 export function clearAccountSession() {
   if (!canUseBrowserStorage()) return;
   try {
+    window.localStorage.removeItem(SESSION_KEY);
     window.sessionStorage.removeItem(SESSION_KEY);
   } catch {
     // Nothing else is needed when storage is disabled.
