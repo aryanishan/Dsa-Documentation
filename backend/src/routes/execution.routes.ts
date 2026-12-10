@@ -4,7 +4,14 @@ import { generateTestCasesForSlug, hasGeneratedTestSuite } from "../lib/problem-
 import { prisma } from "../lib/prisma";
 import { executionRateLimiter } from "../middleware/rate-limit";
 import { validate } from "../middleware/validate";
-import { ExecuteSchema, JudgeSchema } from "../schemas/execution";
+import {
+  ExecuteSchema,
+  InteractiveInputSchema,
+  InteractiveSessionParamsSchema,
+  InteractiveStartSchema,
+  JudgeSchema,
+} from "../schemas/execution";
+import { interactiveRunnerService } from "../services/interactive-runner.service";
 import { judge0Service } from "../services/judge0.service";
 import { ApiError } from "../utils/api-error";
 import { asyncHandler } from "../utils/async-handler";
@@ -67,4 +74,59 @@ executionRouter.post(
 
     response.json(result);
   }),
+);
+
+executionRouter.post(
+  "/interactive/start",
+  executionRateLimiter,
+  validate(InteractiveStartSchema),
+  asyncHandler(async (request, response) => {
+    const { language, sourceCode } = request.body;
+
+    if (!judge0Service.supportsLocalInteractive(language)) {
+      response.json({
+        mode: "batch",
+        sessionId: null,
+        compileOutput: null,
+        stderr: null,
+        status: null,
+        reason: "Interactive terminal streaming is unavailable on this runtime; using batch stdin mode.",
+      });
+      return;
+    }
+
+    const started = await interactiveRunnerService.start({ language, sourceCode });
+    response.json(started);
+  }),
+);
+
+executionRouter.get(
+  "/interactive/:sessionId/stream",
+  validate(InteractiveSessionParamsSchema, "params"),
+  (request, response) => {
+    const attached = interactiveRunnerService.attachStream(String(request.params.sessionId), response);
+    if (!attached) {
+      throw ApiError.notFound("Interactive terminal session");
+    }
+  },
+);
+
+executionRouter.post(
+  "/interactive/:sessionId/input",
+  validate(InteractiveSessionParamsSchema, "params"),
+  validate(InteractiveInputSchema),
+  (request, response) => {
+    const { data, eof } = request.body;
+    interactiveRunnerService.sendInput(String(request.params.sessionId), data, Boolean(eof));
+    response.json({ ok: true });
+  },
+);
+
+executionRouter.post(
+  "/interactive/:sessionId/stop",
+  validate(InteractiveSessionParamsSchema, "params"),
+  (request, response) => {
+    interactiveRunnerService.stop(String(request.params.sessionId));
+    response.json({ ok: true });
+  },
 );
