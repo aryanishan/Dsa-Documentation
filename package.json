@@ -1,4 +1,7 @@
 {
+  "scripts": {
+    "ingest": "npm --prefix backend run ingest"
+  },
   "devDependencies": {
     "prisma": "^6.7.0"
   },
