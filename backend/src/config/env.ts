@@ -20,6 +20,7 @@ const rawEnvSchema = z.object({
   JUDGE0_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(10000).default(500),
   JUDGE0_MAX_POLL_ATTEMPTS: z.coerce.number().int().min(1).max(240).default(30),
   JUDGE0_LANGUAGE_IDS: z.string().optional(),
+  EXECUTION_ENGINE: z.enum(["auto", "local", "judge0"]).optional(),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(15 * 60 * 1000),
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
   EXECUTION_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
@@ -63,4 +64,5 @@ export const env = {
   trustProxy: value.TRUST_PROXY === "true",
   corsOrigins: value.CORS_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean),
   judge0LanguageIds: parseLanguageOverrides(value.JUDGE0_LANGUAGE_IDS),
+  executionEngine: value.EXECUTION_ENGINE ?? (value.NODE_ENV === "production" ? "judge0" : "auto"),
 } as const;
