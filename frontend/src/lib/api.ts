@@ -240,6 +240,23 @@ export type BatchJudgeResponse = {
   firstFailure: BatchFailureInfo | null;
 };
 
+export type InteractiveStartResponse = {
+  mode: "interactive" | "compile_error" | "batch";
+  sessionId: string | null;
+  compileOutput?: string | null;
+  stderr?: string | null;
+  status?: { id: number; description: string } | null;
+  reason?: string;
+};
+
+export type InteractiveExitEvent = {
+  exitCode: number | null;
+  timedOut: boolean;
+  stoppedByUser?: boolean;
+  time: string;
+  status: { id: number; description: string };
+};
+
 export const api = {
   auth: {
     signIn: (input: { email: string; password: string }) =>
@@ -271,6 +288,25 @@ export const api = {
         method: "POST",
         body: input,
         timeoutMs: 60000,
+      }),
+    startInteractive: (input: { language: string; sourceCode: string }) =>
+      apiRequest<InteractiveStartResponse>("/executions/interactive/start", {
+        method: "POST",
+        body: input,
+        timeoutMs: 25000,
+      }),
+    getInteractiveStreamUrl: (sessionId: string) =>
+      `${API_URL}/executions/interactive/${encodeURIComponent(sessionId)}/stream`,
+    sendInteractiveInput: (sessionId: string, input: { data: string; eof?: boolean }) =>
+      apiRequest<{ ok: boolean }>(`/executions/interactive/${encodeURIComponent(sessionId)}/input`, {
+        method: "POST",
+        body: input,
+        timeoutMs: 10000,
+      }),
+    stopInteractive: (sessionId: string) =>
+      apiRequest<{ ok: boolean }>(`/executions/interactive/${encodeURIComponent(sessionId)}/stop`, {
+        method: "POST",
+        timeoutMs: 5000,
       }),
   },
   ai: {
