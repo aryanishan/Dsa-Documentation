@@ -1,4 +1,5 @@
 import { additionalProblems, curatedProblemOverrides } from "./problem-catalog";
+import { getLogicStarterForProblem } from "./problem-harness";
 import type {
   PracticeLanguage,
   PracticeProblem,
@@ -21,44 +22,19 @@ const defaultStarter: Record<PracticeLanguage, string> = {
  * @return {any}
  */
 function solution(input) {
-  // Write your solution here
-
-}
-
-// Test your code!
-console.log("Output:", solution(null));`,
+  // Write your logic here
+  return null;
+}`,
   Python: `class Solution:
     def solve(self, input):
-        # Write your solution here
-        pass
-
-# Test your code!
-if __name__ == "__main__":
-    sol = Solution()
-    print("Output:", sol.solve(None))`,
-  "C++": `#include <iostream>
-#include <vector>
-using namespace std;
-
-class Solution {
+        # Write your logic here
+        pass`,
+  "C++": `class Solution {
 public:
-    // Write your solution here
-};
-
-int main() {
-    Solution sol;
-    cout << "Output: " << endl;
-    return 0;
-}`,
+    // Write your logic here
+};`,
   Java: `class Solution {
-    // Write your solution here
-}
-
-class Main {
-    public static void main(String[] args) {
-        Solution sol = new Solution();
-        System.out.println("Output: ");
-    }
+    // Write your logic here
 }`,
 };
 
@@ -7538,13 +7514,18 @@ const rawPracticeProblems: PracticeProblem[] = [
 const mergedProblems: PracticeProblem[] = [
   ...additionalProblems.map((problem) => ({
     ...problem,
+    starterCode: getLogicStarterForProblem(problem.slug, problem.starterCode),
     testCaseCount: problem.testCaseCount ?? 500,
   })),
   ...rawPracticeProblems.map((problem) => {
     const patch = curatedProblemOverrides[problem.slug];
-    return patch
+    const next = patch
       ? { ...problem, ...patch, testCaseCount: patch.testCases ? 500 : problem.testCaseCount }
       : problem;
+    return {
+      ...next,
+      starterCode: getLogicStarterForProblem(next.slug, next.starterCode),
+    };
   }),
 ];
 
