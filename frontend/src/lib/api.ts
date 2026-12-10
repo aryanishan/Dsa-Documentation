@@ -29,6 +29,7 @@ export type ApiRequestOptions = Omit<RequestInit, "body" | "headers"> & {
   token?: string;
   headers?: HeadersInit;
   skipRefresh?: boolean;
+  timeoutMs?: number;
 };
 
 export type AuthResponse = {
@@ -93,16 +94,31 @@ async function refreshSessionToken(): Promise<string | null> {
 }
 
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { body, token, headers, skipRefresh, ...init } = options;
-  const response = await fetch(`${API_URL}${path.startsWith("/") ? path : `/${path}`}`, {
-    ...init,
-    headers: {
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  const { body, token, headers, skipRefresh, timeoutMs, signal, ...init } = options;
+  const effectiveSignal =
+    signal ??
+    (timeoutMs && typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path.startsWith("/") ? path : `/${path}`}`, {
+      ...init,
+      signal: effectiveSignal,
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new ApiError("Code execution timed out. Check your code for infinite loops or retry.", 504);
+    }
+    throw error;
+  }
 
   if (response.status === 401 && token && !skipRefresh && !path.startsWith("/auth/")) {
     const refreshedToken = await refreshSessionToken();
@@ -220,7 +236,15 @@ export const api = {
       }),
   },
   code: {
-    execute: (input: { language: string; sourceCode: string; stdin?: string }) => apiRequest<{ stdout: string | null; stderr: string | null; compileOutput: string | null; time: string | null; memory: number | null; status: { id: number; description: string } }>("/executions", { method: "POST", body: input }),
+    execute: (input: { language: string; sourceCode: string; stdin?: string }) =>
+      apiRequest<{
+        stdout: string | null;
+        stderr: string | null;
+        compileOutput: string | null;
+        time: string | null;
+        memory: number | null;
+        status: { id: number; description: string };
+      }>("/executions", { method: "POST", body: input, timeoutMs: 25000 }),
   },
   ai: {
     ask: (input: { question: string }, token: string) =>
