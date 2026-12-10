@@ -19,7 +19,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, type InteractiveExitEvent, api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type PlaygroundLanguage = {
@@ -30,14 +30,14 @@ type PlaygroundLanguage = {
   starterCode: string;
 };
 
-type TerminalLine = {
+type TerminalChunk = {
   text: string;
   kind: "system" | "stdout" | "stderr" | "input" | "info";
 };
 
 type RunState = "idle" | "awaiting-input" | "running" | "success" | "error";
 
-const needsInputPatterns: Record<string, RegExp> = {
+const batchInputPatterns: Record<string, RegExp> = {
   javascript: /fs\.readFileSync\(\s*0\s*\)|readline/,
   typescript: /fs\.readFileSync\(\s*0\s*\)|readline/,
   python: /input\(/,
@@ -199,12 +199,14 @@ const storageKey = "algonotes.playground.v1";
 export function PlaygroundWorkspace() {
   const [languageId, setLanguageId] = useState("javascript");
   const [code, setCode] = useState(languages[0].starterCode);
-  const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
-    { text: "Welcome to AlgoNotes Terminal.", kind: "system" },
-    { text: "Press ▶ Run to execute your program.", kind: "system" },
+  const [terminalChunks, setTerminalChunks] = useState<TerminalChunk[]>([
+    { text: "Welcome to AlgoNotes Terminal.\n", kind: "system" },
+    { text: "Press ▶ Run to execute your program interactively.\n", kind: "system" },
   ]);
   const [runState, setRunState] = useState<RunState>("idle");
   const [currentInput, setCurrentInput] = useState("");
+  const [batchLines, setBatchLines] = useState<string[]>([]);
+  const [interactiveSessionId, setInteractiveSessionId] = useState<string | null>(null);
   const [executionTime, setExecutionTime] = useState<string | undefined>();
   const [memoryUsage, setMemoryUsage] = useState<string | undefined>();
   const [fontSize, setFontSize] = useState(14);
@@ -218,6 +220,9 @@ export function PlaygroundWorkspace() {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const inputQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const language = useMemo(
     () => languages.find((item) => item.id === languageId) ?? languages[0],
@@ -229,14 +234,14 @@ export function PlaygroundWorkspace() {
     if (terminalRef.current) {
       terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
     }
-  }, [terminalLines, currentInput]);
+  }, [terminalChunks, currentInput]);
 
-  // Focus input when awaiting
+  // Focus input whenever running interactively or collecting batch stdin
   useEffect(() => {
-    if (runState === "awaiting-input" && inputRef.current) {
+    if ((runState === "awaiting-input" || (runState === "running" && interactiveSessionId)) && inputRef.current) {
       inputRef.current.focus();
     }
-  }, [runState]);
+  }, [interactiveSessionId, runState]);
 
   // Hydrate from localStorage
   useEffect(() => {
@@ -268,30 +273,53 @@ export function PlaygroundWorkspace() {
     return () => document.removeEventListener("fullscreenchange", handleFullscreen);
   }, []);
 
-  const addLines = useCallback((lines: TerminalLine[]) => {
-    setTerminalLines((prev) => [...prev, ...lines]);
+  // Cleanup active interactive session on unmount
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+      if (sessionIdRef.current) {
+        void api.code.stopInteractive(sessionIdRef.current).catch(() => undefined);
+        sessionIdRef.current = null;
+      }
+    };
   }, []);
 
-  async function executeCode(stdinToUse: string) {
+  const appendChunks = useCallback((chunks: TerminalChunk[]) => {
+    if (chunks.length === 0) return;
+    setTerminalChunks((prev) => [...prev, ...chunks]);
+  }, []);
+
+  const cleanupActiveSession = useCallback(async (stopRemote: boolean) => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    const activeId = sessionIdRef.current;
+    sessionIdRef.current = null;
+    setInteractiveSessionId(null);
+    if (stopRemote && activeId) {
+      await api.code.stopInteractive(activeId).catch(() => undefined);
+    }
+  }, []);
+
+  async function executeBatchCode(stdinToUse: string) {
     setRunState("running");
-    addLines([{ text: "Compiling and executing…", kind: "system" }]);
+    appendChunks([{ text: "Compiling and executing…\n", kind: "system" }]);
 
     try {
       const remote = await api.code.execute({ language: language.id, sourceCode: code, stdin: stdinToUse });
 
-      const newLines: TerminalLine[] = [];
+      const nextChunks: TerminalChunk[] = [];
 
       if (remote.compileOutput) {
-        newLines.push({ text: remote.compileOutput, kind: "stderr" });
+        nextChunks.push({ text: `${remote.compileOutput.trimEnd()}\n`, kind: "stderr" });
       }
       if (remote.stderr) {
-        newLines.push({ text: remote.stderr, kind: "stderr" });
+        nextChunks.push({ text: `${remote.stderr.trimEnd()}\n`, kind: "stderr" });
       }
       if (remote.stdout) {
-        newLines.push({ text: remote.stdout, kind: "stdout" });
+        nextChunks.push({ text: remote.stdout.endsWith("\n") ? remote.stdout : `${remote.stdout}\n`, kind: "stdout" });
       }
       if (!remote.compileOutput && !remote.stderr && !remote.stdout) {
-        newLines.push({ text: `Program exited: ${remote.status.description}`, kind: "system" });
+        nextChunks.push({ text: `Program exited: ${remote.status.description}\n`, kind: "system" });
       }
 
       const failed = remote.status.id !== 3 || Boolean(remote.compileOutput || remote.stderr);
@@ -299,8 +327,8 @@ export function PlaygroundWorkspace() {
       const memStr = remote.memory === null ? undefined : `${remote.memory} KB`;
 
       if (timeStr || memStr) {
-        newLines.push({
-          text: `\nProcess finished${timeStr ? ` in ${timeStr}` : ""}${memStr ? ` | Memory: ${memStr}` : ""}`,
+        nextChunks.push({
+          text: `\nProcess finished${timeStr ? ` in ${timeStr}` : ""}${memStr ? ` | Memory: ${memStr}` : ""}\n`,
           kind: "info",
         });
       }
@@ -308,78 +336,298 @@ export function PlaygroundWorkspace() {
       setExecutionTime(timeStr);
       setMemoryUsage(memStr);
       setRunState(failed ? "error" : "success");
-      addLines(newLines);
+      appendChunks(nextChunks);
     } catch (error) {
       const message = error instanceof ApiError
         ? error.message
         : "The execution service could not be reached. Start the backend and configure NEXT_PUBLIC_API_URL.";
       setRunState("error");
-      addLines([{ text: message, kind: "stderr" }]);
+      appendChunks([{ text: `${message}\n`, kind: "stderr" }]);
+    }
+  }
+
+  async function streamInteractiveSession(sessionId: string) {
+    const abortController = new AbortController();
+    streamAbortRef.current = abortController;
+
+    let sawExit = false;
+    let sawOutput = false;
+
+    try {
+      const response = await fetch(api.code.getInteractiveStreamUrl(sessionId), {
+        headers: { Accept: "text/event-stream" },
+        signal: abortController.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        throw new ApiError("Could not attach to interactive terminal stream.", response.status);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        let sepIndex = buffer.indexOf("\n\n");
+
+        while (sepIndex !== -1) {
+          const rawBlock = buffer.slice(0, sepIndex).trim();
+          buffer = buffer.slice(sepIndex + 2);
+          sepIndex = buffer.indexOf("\n\n");
+
+          if (!rawBlock || rawBlock.startsWith(":")) continue;
+
+          let eventName = "message";
+          let dataLine = "";
+          for (const line of rawBlock.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+          }
+
+          if (!dataLine) continue;
+          const payload = JSON.parse(dataLine) as { text?: string } & Partial<InteractiveExitEvent>;
+
+          if (eventName === "stdout" && typeof payload.text === "string" && payload.text.length > 0) {
+            sawOutput = true;
+            appendChunks([{ text: payload.text, kind: "stdout" }]);
+          } else if (eventName === "stderr" && typeof payload.text === "string" && payload.text.length > 0) {
+            sawOutput = true;
+            appendChunks([{ text: payload.text, kind: "stderr" }]);
+          } else if (eventName === "exit") {
+            sawExit = true;
+            if (sessionIdRef.current === sessionId) {
+              sessionIdRef.current = null;
+              setInteractiveSessionId(null);
+            }
+            const timeStr = payload.time ? `${payload.time} s` : undefined;
+            const statusObj = payload.status ?? { id: 3, description: "Accepted" };
+            const failed = statusObj.id !== 3 && !payload.stoppedByUser;
+
+            setExecutionTime(timeStr);
+            setRunState(payload.stoppedByUser ? "idle" : failed ? "error" : "success");
+
+            const summaryPrefix = payload.stoppedByUser
+              ? "^C Process terminated by user"
+              : !sawOutput
+              ? `Program exited (${statusObj.description})`
+              : `Process finished${timeStr ? ` in ${timeStr}` : ""}${statusObj.id !== 3 ? ` (${statusObj.description})` : ""}`;
+
+            appendChunks([
+              {
+                text: `${sawOutput ? "\n\n" : ""}${summaryPrefix}\n`,
+                kind: payload.stoppedByUser ? "stderr" : failed ? "stderr" : "info",
+              },
+            ]);
+          }
+        }
+      }
+    } catch (error) {
+      if (abortController.signal.aborted) return;
+      const message = error instanceof Error ? error.message : "Interactive terminal stream disconnected.";
+      appendChunks([{ text: `\n${message}\n`, kind: "stderr" }]);
+      setRunState("error");
+    } finally {
+      if (!sawExit && sessionIdRef.current === sessionId) {
+        sessionIdRef.current = null;
+        setInteractiveSessionId(null);
+      }
+      if (streamAbortRef.current === abortController) {
+        streamAbortRef.current = null;
+      }
     }
   }
 
   function switchLanguage(nextLanguageId: string) {
+    void cleanupActiveSession(true);
     const nextLanguage = languages.find((item) => item.id === nextLanguageId) ?? languages[0];
     setLanguageId(nextLanguage.id);
     setCode(nextLanguage.starterCode);
     setRunState("idle");
-    addLines([{ text: `\nSwitched to ${nextLanguage.label}.`, kind: "system" }]);
+    setBatchLines([]);
+    setCurrentInput("");
+    appendChunks([{ text: `\nSwitched to ${nextLanguage.label}.\n`, kind: "system" }]);
   }
 
-  function runCode() {
+  async function runCode() {
     if (!code.trim()) {
-      addLines([{ text: "Error: Add some code before running.", kind: "stderr" }]);
+      appendChunks([{ text: "Error: Add some code before running.\n", kind: "stderr" }]);
       setRunState("error");
       return;
     }
 
+    await cleanupActiveSession(true);
     setExecutionTime(undefined);
     setMemoryUsage(undefined);
     setCurrentInput("");
+    setBatchLines([]);
+    inputQueueRef.current = Promise.resolve();
 
-    const pattern = needsInputPatterns[language.id];
-    if (pattern && pattern.test(code)) {
-      setRunState("awaiting-input");
-      addLines([
-        { text: "", kind: "system" },
-        { text: `$ run solution.${language.extension}`, kind: "system" },
-        { text: "Program requires stdin. Type your input and press Enter ↵", kind: "info" },
-      ]);
+    setRunState("running");
+    appendChunks([
+      { text: "\n", kind: "system" },
+      { text: `$ run solution.${language.extension}\n`, kind: "system" },
+    ]);
+
+    try {
+      const started = await api.code.startInteractive({ language: language.id, sourceCode: code });
+
+      if (started.mode === "compile_error") {
+        const chunks: TerminalChunk[] = [];
+        if (started.compileOutput) chunks.push({ text: `${started.compileOutput.trimEnd()}\n`, kind: "stderr" });
+        if (started.stderr) chunks.push({ text: `${started.stderr.trimEnd()}\n`, kind: "stderr" });
+        if (chunks.length === 0) chunks.push({ text: "Compilation failed.\n", kind: "stderr" });
+        appendChunks(chunks);
+        setRunState("error");
+        return;
+      }
+
+      if (started.mode === "interactive" && started.sessionId) {
+        sessionIdRef.current = started.sessionId;
+        setInteractiveSessionId(started.sessionId);
+        void streamInteractiveSession(started.sessionId);
+        return;
+      }
+
+      // Remote-only fallback when local runtime isn't available (e.g. C# or remote Judge0).
+      const pattern = batchInputPatterns[language.id];
+      if (pattern && pattern.test(code)) {
+        setRunState("awaiting-input");
+        appendChunks([
+          { text: `${started.reason ?? "Batch stdin mode."}\n`, kind: "info" },
+          { text: "Enter input lines below, then press Ctrl+D (or click Send EOF) to run.\n", kind: "info" },
+        ]);
+        return;
+      }
+
+      await executeBatchCode("");
+    } catch (error) {
+      const message = error instanceof ApiError
+        ? error.message
+        : "The execution service could not be reached. Start the backend and configure NEXT_PUBLIC_API_URL.";
+      setRunState("error");
+      appendChunks([{ text: `${message}\n`, kind: "stderr" }]);
+    }
+  }
+
+  function enqueueInteractiveWrite(sessionId: string, data: string, eof = false) {
+    inputQueueRef.current = inputQueueRef.current
+      .then(async () => {
+        await api.code.sendInteractiveInput(sessionId, { data, eof });
+      })
+      .catch(() => undefined);
+  }
+
+  function sendEof() {
+    if (runState === "running" && sessionIdRef.current) {
+      const pending = currentInput;
+      setCurrentInput("");
+      const chunks: TerminalChunk[] = [];
+      if (pending) chunks.push({ text: `${pending}\n`, kind: "input" });
+      chunks.push({ text: "^D\n", kind: "info" });
+      appendChunks(chunks);
+      enqueueInteractiveWrite(sessionIdRef.current, pending ? `${pending}\n` : "", true);
       return;
     }
 
-    addLines([
-      { text: "", kind: "system" },
-      { text: `$ run solution.${language.extension}`, kind: "system" },
-    ]);
-    executeCode("");
+    if (runState === "awaiting-input") {
+      const allLines = currentInput ? [...batchLines, currentInput] : batchLines;
+      const chunks: TerminalChunk[] = [];
+      if (currentInput) chunks.push({ text: `${currentInput}\n`, kind: "input" });
+      chunks.push({ text: "^D\n", kind: "info" });
+      appendChunks(chunks);
+      setCurrentInput("");
+      setBatchLines([]);
+      void executeBatchCode(allLines.join("\n"));
+    }
   }
 
   function handleInputSubmit() {
     const value = currentInput;
-    addLines([{ text: value, kind: "input" }]);
     setCurrentInput("");
-    setRunState("running");
-    executeCode(value);
+
+    if (runState === "running" && sessionIdRef.current) {
+      appendChunks([{ text: `${value}\n`, kind: "input" }]);
+      enqueueInteractiveWrite(sessionIdRef.current, `${value}\n`, false);
+      return;
+    }
+
+    if (runState === "awaiting-input") {
+      appendChunks([{ text: `${value}\n`, kind: "input" }]);
+      setBatchLines((prev) => [...prev, value]);
+    }
+  }
+
+  function handleInputPaste(event: React.ClipboardEvent<HTMLInputElement>) {
+    const pasted = event.clipboardData.getData("text");
+    if (!pasted.includes("\n")) return;
+    event.preventDefault();
+    const normalized = pasted.replace(/\r\n/g, "\n");
+
+    if (runState === "running" && sessionIdRef.current) {
+      const combined = `${currentInput}${normalized}`;
+      const payload = combined.endsWith("\n") ? combined : `${combined}\n`;
+      setCurrentInput("");
+      appendChunks([{ text: payload, kind: "input" }]);
+      enqueueInteractiveWrite(sessionIdRef.current, payload, false);
+      return;
+    }
+
+    if (runState === "awaiting-input") {
+      const lines = normalized.split("\n");
+      const firstLine = `${currentInput}${lines[0] ?? ""}`;
+      const rest = lines.slice(1);
+      const completed = [firstLine, ...rest.slice(0, -1)];
+      const trailing = rest[rest.length - 1] ?? "";
+      appendChunks(completed.map((line) => ({ text: `${line}\n`, kind: "input" as const })));
+      setBatchLines((prev) => [...prev, ...completed]);
+      setCurrentInput(trailing);
+    }
   }
 
   function handleInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter") {
       event.preventDefault();
       handleInputSubmit();
+      return;
+    }
+
+    if (event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      sendEof();
+      return;
+    }
+
+    if (event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "c") {
+      event.preventDefault();
+      stopExecution();
     }
   }
 
   function clearTerminal() {
-    setTerminalLines([{ text: "Terminal cleared.", kind: "system" }]);
-    setRunState("idle");
-    setExecutionTime(undefined);
-    setMemoryUsage(undefined);
+    setTerminalChunks([{ text: "Terminal cleared.\n", kind: "system" }]);
+    if (runState !== "running") {
+      setRunState("idle");
+      setExecutionTime(undefined);
+      setMemoryUsage(undefined);
+    }
   }
 
   function stopExecution() {
+    if (sessionIdRef.current) {
+      void cleanupActiveSession(true);
+      appendChunks([{ text: "\n^C Process terminated by user.\n", kind: "stderr" }]);
+    } else if (runState === "awaiting-input") {
+      setBatchLines([]);
+      setCurrentInput("");
+      appendChunks([{ text: "^C Stdin entry cancelled.\n", kind: "stderr" }]);
+    } else {
+      appendChunks([{ text: "^C Process terminated by user.\n", kind: "stderr" }]);
+    }
     setRunState("idle");
-    addLines([{ text: "^C Process terminated by user.", kind: "stderr" }]);
   }
 
   async function copyCode() {
@@ -388,7 +636,7 @@ export function PlaygroundWorkspace() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      addLines([{ text: "Could not access clipboard.", kind: "stderr" }]);
+      appendChunks([{ text: "Could not access clipboard.\n", kind: "stderr" }]);
     }
   }
 
@@ -411,10 +659,17 @@ export function PlaygroundWorkspace() {
   }
 
   function focusTerminal() {
-    if (runState === "awaiting-input" && inputRef.current) {
+    const selection = window.getSelection()?.toString();
+    if (selection) return;
+    if ((runState === "awaiting-input" || (runState === "running" && interactiveSessionId)) && inputRef.current) {
       inputRef.current.focus();
     }
   }
+
+  const showInlineInput =
+    runState === "awaiting-input" || (runState === "running" && Boolean(interactiveSessionId));
+  const atLineStart =
+    terminalChunks.length === 0 || terminalChunks[terminalChunks.length - 1].text.endsWith("\n");
 
   const statusIndicator = runState === "running"
     ? { label: "Running", className: "bg-sky-950/50 text-sky-300" }
@@ -456,10 +711,10 @@ export function PlaygroundWorkspace() {
             </div>
             <span className="hidden items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-500 sm:inline-flex dark:border-slate-700 dark:bg-slate-900"><FileCode2 className="size-3.5" /> solution.{language.extension}</span>
             <div className="ml-auto flex items-center gap-1">
-              {runState === "running" ? (
+              {runState === "running" || runState === "awaiting-input" ? (
                 <Button onClick={stopExecution} size="sm" className="mr-2 h-7 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-md"><Square className="mr-1.5 size-3 fill-current" /> Stop</Button>
               ) : (
-                <Button onClick={runCode} disabled={runState === "awaiting-input"} size="sm" className="mr-2 h-7 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md"><Play className="mr-1.5 size-3.5 fill-current" /> Run</Button>
+                <Button onClick={runCode} size="sm" className="mr-2 h-7 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md"><Play className="mr-1.5 size-3.5 fill-current" /> Run</Button>
               )}
               <Button variant="ghost" size="icon" onClick={copyCode} aria-label="Copy code" title="Copy code"><>{copied ? <Check className="size-4 text-emerald-500" /> : <Clipboard className="size-4" />}</></Button>
               <Button variant="ghost" size="icon" onClick={downloadCode} aria-label="Download code" title="Download code"><Download className="size-4" /></Button>
@@ -509,19 +764,45 @@ export function PlaygroundWorkspace() {
               <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#333] bg-[#252526] px-3">
                 <div className="flex items-center gap-3">
                   <span className="border-b-2 border-[#007acc] pb-1.5 pt-2 text-xs font-medium text-[#cccccc]">TERMINAL</span>
+                  {showInlineInput ? (
+                    <span className="hidden text-[11px] text-[#888] sm:inline">
+                      Interactive stdin · Enter ↵ · Ctrl+D EOF · Ctrl+C Stop
+                    </span>
+                  ) : null}
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1.5">
+                  {showInlineInput ? (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        sendEof();
+                      }}
+                      className="mr-1 rounded border border-[#3e3e42] bg-[#2d2d30] px-2 py-0.5 text-[10px] font-medium text-[#cccccc] transition hover:border-[#007acc] hover:text-white"
+                      title="Send End-of-File (Ctrl+D)"
+                    >
+                      {runState === "awaiting-input" ? "Run with EOF (^D)" : "Send EOF (^D)"}
+                    </button>
+                  ) : null}
                   {statusIndicator ? (
-                    <span className={cn("mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold", statusIndicator.className)}>
+                    <span className={cn("mr-1 rounded px-1.5 py-0.5 text-[10px] font-semibold", statusIndicator.className)}>
                       {statusIndicator.label}
                     </span>
                   ) : null}
                   {(executionTime || memoryUsage) && runState !== "running" && runState !== "awaiting-input" ? (
-                    <span className="mr-2 text-[10px] text-[#888]">
+                    <span className="mr-1 text-[10px] text-[#888]">
                       <TimerReset className="mr-0.5 inline size-3" />{executionTime ?? "—"} · {memoryUsage ?? "—"}
                     </span>
                   ) : null}
-                  <button onClick={clearTerminal} className="rounded p-1 text-[#888] transition hover:bg-[#333] hover:text-[#ccc]" title="Clear terminal">
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      clearTerminal();
+                    }}
+                    className="rounded p-1 text-[#888] transition hover:bg-[#333] hover:text-[#ccc]"
+                    title="Clear terminal"
+                  >
                     <Trash2 className="size-3.5" />
                   </button>
                 </div>
@@ -529,37 +810,45 @@ export function PlaygroundWorkspace() {
 
               {/* Terminal content */}
               <div ref={terminalRef} className="flex-1 overflow-y-auto px-4 py-2 font-mono text-[13px] leading-[1.6]">
-                {terminalLines.map((line, index) => (
-                  <div key={index} className={cn(
-                    "whitespace-pre-wrap",
-                    line.kind === "system" && "text-[#888]",
-                    line.kind === "stdout" && "text-[#d4d4d4]",
-                    line.kind === "stderr" && "text-[#f48771]",
-                    line.kind === "input" && "text-[#569cd6]",
-                    line.kind === "info" && "text-[#6a9955]",
-                  )}>
-                    {line.text}
-                  </div>
-                ))}
+                <div className="whitespace-pre-wrap break-words">
+                  {terminalChunks.map((chunk, index) => (
+                    <span
+                      key={index}
+                      className={cn(
+                        chunk.kind === "system" && "text-[#888]",
+                        chunk.kind === "stdout" && "text-[#d4d4d4]",
+                        chunk.kind === "stderr" && "text-[#f48771]",
+                        chunk.kind === "input" && "text-[#569cd6]",
+                        chunk.kind === "info" && "text-[#6a9955]",
+                      )}
+                    >
+                      {chunk.text}
+                    </span>
+                  ))}
 
-                {/* Inline input — just like typing in a real terminal */}
-                {runState === "awaiting-input" && (
-                  <div className="mt-1 flex items-center">
-                    <span className="mr-1 text-[#6a9955]">{">"}</span>
-                    <input
-                      ref={inputRef}
-                      type="text"
-                      value={currentInput}
-                      onChange={(e) => setCurrentInput(e.target.value)}
-                      onKeyDown={handleInputKeyDown}
-                      className="flex-1 border-none bg-transparent text-[13px] text-[#d4d4d4] outline-none caret-[#aeafad] placeholder:text-[#555]"
-                      placeholder="type input here, press Enter ↵"
-                      autoFocus
-                      spellCheck={false}
-                      autoComplete="off"
-                    />
-                  </div>
-                )}
+                  {/* Inline terminal stdin cursor aligned directly after stdout prompts */}
+                  {showInlineInput ? (
+                    <span className="inline-flex max-w-full items-baseline align-baseline">
+                      {atLineStart ? <span className="mr-1 text-[#6a9955]">&gt;</span> : null}
+                      <input
+                        ref={inputRef}
+                        type="text"
+                        value={currentInput}
+                        onChange={(e) => setCurrentInput(e.target.value)}
+                        onKeyDown={handleInputKeyDown}
+                        onPaste={handleInputPaste}
+                        style={{
+                          width: `${Math.max(atLineStart ? 24 : 10, currentInput.length + 2)}ch`,
+                        }}
+                        className="min-w-[6ch] max-w-full border-none bg-transparent p-0 font-mono text-[13px] leading-[1.6] text-[#569cd6] outline-none caret-[#aeafad] placeholder:text-[#555]"
+                        placeholder={atLineStart ? "type input, Enter ↵ (Ctrl+D for EOF)" : ""}
+                        autoFocus
+                        spellCheck={false}
+                        autoComplete="off"
+                      />
+                    </span>
+                  ) : null}
+                </div>
               </div>
             </div>
           </div>
