@@ -219,6 +219,27 @@ export type AiFeedbackResponse = {
   sources: AiSourceLink[];
 };
 
+export type BatchFailureInfo = {
+  index: number;
+  isHidden: boolean;
+  input?: string;
+  expectedOutput?: string;
+  actualOutput?: string;
+  statusDescription: string;
+  time: string | null;
+};
+
+export type BatchJudgeResponse = {
+  status: { id: number; description: string };
+  passed: number;
+  total: number;
+  runtimeMs: number;
+  stdout: string | null;
+  stderr: string | null;
+  compileOutput: string | null;
+  firstFailure: BatchFailureInfo | null;
+};
+
 export const api = {
   auth: {
     signIn: (input: { email: string; password: string }) =>
@@ -245,6 +266,12 @@ export const api = {
         memory: number | null;
         status: { id: number; description: string };
       }>("/executions", { method: "POST", body: input, timeoutMs: 25000 }),
+    judge: (input: { problemSlug: string; language: string; sourceCode: string; timeLimitMs?: number }) =>
+      apiRequest<BatchJudgeResponse>("/executions/judge", {
+        method: "POST",
+        body: input,
+        timeoutMs: 60000,
+      }),
   },
   ai: {
     ask: (input: { question: string }, token: string) =>
