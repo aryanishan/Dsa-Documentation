@@ -36,6 +36,10 @@ import {
   type PracticeLanguage,
   type PracticeProblem,
 } from "@/components/problems/problem-data";
+import {
+  PROBLEM_HARNESS_SPECS,
+  wrapSolutionForExecution,
+} from "@/components/problems/problem-harness";
 import { Button } from "@/components/ui/button";
 import { EditorAppearancePopover } from "@/components/ui/editor-appearance-popover";
 import { useEditorPreferences } from "@/components/ui/use-editor-preferences";
@@ -323,13 +327,14 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
     setAiFeedbackLoading(false);
 
     const isCustomMode = sampleCases.length === 0 || selectedCaseIdx >= sampleCases.length;
+    const runnableSource = wrapSolutionForExecution(problem.slug, language, code);
 
     try {
       if (isCustomMode) {
         const t0 = performance.now();
         const res = await api.code.execute({
           language: languageApiMap[language],
-          sourceCode: code,
+          sourceCode: runnableSource,
           stdin: customInput,
         });
         const elapsedMs = Math.round(performance.now() - t0);
@@ -370,7 +375,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
         const t0 = performance.now();
         const res = await api.code.execute({
           language: languageApiMap[language],
-          sourceCode: code,
+          sourceCode: runnableSource,
           stdin: tc.input,
         });
         totalRuntimeMs += Math.round(performance.now() - t0);
@@ -470,10 +475,11 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
     setAiFeedbackLoading(false);
 
     try {
+      const runnableSource = wrapSolutionForExecution(problem.slug, language, code);
       const res = await api.code.judge({
         problemSlug: problem.slug,
         language: languageApiMap[language],
-        sourceCode: code,
+        sourceCode: runnableSource,
       });
 
       const allPassed = res.status.id === 3 && res.passed === res.total;
@@ -999,7 +1005,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
               </div>
 
               <span className="hidden font-mono text-[11px] text-zinc-400 sm:inline">
-                stdin / stdout
+                {PROBLEM_HARNESS_SPECS[problem.slug] ? "Logic only · Hidden judge driver" : "Logic only"}
               </span>
 
               <div className="ml-auto flex items-center gap-1">
