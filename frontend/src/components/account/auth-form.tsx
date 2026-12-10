@@ -11,12 +11,12 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
-import { createLocalSession, getAccountSession, normaliseAccountUser, saveAccountSession } from "@/lib/user-session";
+import { getAccountSession, normaliseAccountUser, saveAccountSession } from "@/lib/user-session";
 
 const authSchema = z.object({
   name: z.string().trim().max(80, "Use 80 characters or fewer.").optional(),
   email: z.string().trim().email("Enter a valid email address."),
-  password: z.string().min(8, "Use at least 8 characters."),
+  password: z.string().min(1, "Enter your password.").max(128, "Use 128 characters or fewer."),
 });
 
 type AuthValues = z.infer<typeof authSchema>;
@@ -43,36 +43,57 @@ export function AuthForm({ mode }: AuthFormProps) {
 
   useEffect(() => {
     setIsReady(true);
-    if (getAccountSession()) router.replace("/dashboard");
+    const existing = getAccountSession();
+    if (existing && existing.mode === "remote" && existing.token) {
+      router.replace("/dashboard");
+    }
   }, [router]);
 
   async function submit(values: AuthValues) {
     setFormMessage(null);
 
-    if (isRegister && !values.name?.trim()) {
-      setError("name", { message: "Tell us what to call you." });
-      return;
+    if (isRegister) {
+      const trimmedName = values.name?.trim() ?? "";
+      if (trimmedName.length < 2) {
+        setError("name", { message: "Name must be at least 2 characters." });
+        return;
+      }
+      if (values.password.length < 8) {
+        setError("password", { message: "Use at least 8 characters." });
+        return;
+      }
+      if (!/[A-Za-z]/.test(values.password) || !/\d/.test(values.password)) {
+        setError("password", { message: "Password must contain at least one letter and one number." });
+        return;
+      }
     }
 
     try {
       const response = isRegister
         ? await api.auth.signUp({ name: values.name?.trim() || "Learner", email: values.email, password: values.password })
         : await api.auth.signIn({ email: values.email, password: values.password });
+      const accessToken = response.accessToken || response.token;
+      if (!accessToken) {
+        setFormMessage("Authentication server returned an invalid session response.");
+        return;
+      }
       const user = normaliseAccountUser(response.user, { name: values.name?.trim() || values.email.split("@")[0], email: values.email });
-      saveAccountSession({ token: response.token, user, mode: "remote", createdAt: new Date().toISOString() });
+      saveAccountSession({
+        token: accessToken,
+        refreshToken: response.refreshToken,
+        user,
+        mode: "remote",
+        createdAt: new Date().toISOString(),
+      });
       router.replace("/dashboard");
       router.refresh();
     } catch (error) {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      if (error instanceof ApiError) {
         setFormMessage(error.message);
         return;
       }
 
-      // A browser session keeps the learning workspace useful when the optional API is not running locally.
-      const session = createLocalSession({ name: values.name, email: values.email });
-      saveAccountSession(session);
-      router.replace("/dashboard");
-      router.refresh();
+      setFormMessage("Could not reach the authentication server. Make sure the backend API is running and try again.");
     }
   }
 
@@ -91,7 +112,7 @@ export function AuthForm({ mode }: AuthFormProps) {
             ))}
           </div>
         </div>
-        <p className="relative text-xs leading-5 text-slate-400">Your password is only sent to the configured authentication service. When that service is unavailable during local development, AlgoNotes starts a browser-only learning session instead.</p>
+        <p className="relative text-xs leading-5 text-slate-400">Your credentials are sent only to the configured AlgoNotes authentication service over the backend API.</p>
       </section>
 
       <section className="flex items-center justify-center px-4 py-12 sm:px-8 lg:px-12">
