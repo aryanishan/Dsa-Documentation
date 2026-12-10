@@ -202,12 +202,12 @@ export function ProblemsClient() {
                   <span className="truncate font-medium text-zinc-900 transition-colors group-hover:text-blue-600 dark:text-zinc-100 dark:group-hover:text-blue-400">
                     {problem.title}
                   </span>
-                  {problem.testCases && problem.testCases.length > 0 && (
+                  {(problem.testCaseCount ?? problem.testCases?.length ?? 0) > 0 && (
                     <span
-                      title={`${problem.testCases.length} automated test cases`}
+                      title={`${problem.testCaseCount ?? problem.testCases?.length} automated test cases`}
                       className="inline-flex shrink-0 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300"
                     >
-                      <FlaskConical className="size-2.5" /> {problem.testCases.length}
+                      <FlaskConical className="size-2.5" /> {problem.testCaseCount ?? problem.testCases?.length}
                     </span>
                   )}
                 </span>
