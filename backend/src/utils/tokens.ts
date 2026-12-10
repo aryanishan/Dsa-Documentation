@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import jwt, { type JwtPayload, type SignOptions } from "jsonwebtoken";
 
 import { env } from "../config/env";
@@ -24,7 +26,7 @@ export function createAccessToken(input: Omit<AccessTokenPayload, "type">) {
 }
 
 export function createRefreshToken(input: Omit<RefreshTokenPayload, "type">) {
-  return sign({ ...input, type: "refresh" }, env.JWT_REFRESH_SECRET, env.JWT_REFRESH_TTL);
+  return sign({ ...input, type: "refresh", jti: randomUUID() } as RefreshTokenPayload, env.JWT_REFRESH_SECRET, env.JWT_REFRESH_TTL);
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload {
