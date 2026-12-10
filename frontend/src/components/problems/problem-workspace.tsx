@@ -62,6 +62,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
   const [input, setInput] = useState(problem.examples[0]?.input.split(",").pop()?.trim() ?? "");
   const [output, setOutput] = useState("");
   const [verdict, setVerdict] = useState<Verdict>("idle");
+  const [statusLabel, setStatusLabel] = useState<string | null>(null);
   const [executionTime, setExecutionTime] = useState<string | null>(null);
   const [memory, setMemory] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -128,6 +129,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
       return;
     }
     setVerdict("running");
+    setStatusLabel("Running");
     setOutput("Compiling and running…");
     setAiFeedback(null);
     setAiFeedbackError(null);
@@ -138,9 +140,12 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
         sourceCode: code,
         stdin: input,
       });
-      const out = result.compileOutput || result.stderr || result.stdout || `Finished: ${result.status.description}`;
-      const failed = result.status.id !== 3 || Boolean(result.compileOutput || result.stderr);
+      const failed = result.status.id !== 3;
+      const out = failed
+        ? result.compileOutput || result.stderr || result.stdout || `Finished: ${result.status.description}`
+        : result.stdout || result.stderr || result.compileOutput || `Finished: ${result.status.description}`;
       setVerdict(failed ? "error" : "accepted");
+      setStatusLabel(result.status.description);
       setOutput(out);
       setExecutionTime(result.time ? `${result.time} s` : null);
       setMemory(result.memory !== null ? `${result.memory} KB` : null);
@@ -165,6 +170,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
       }
     } catch (err) {
       setVerdict("error");
+      setStatusLabel("Error");
       setOutput(err instanceof ApiError ? err.message : "Could not reach the execution service.");
     }
   }
@@ -370,7 +376,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
                     verdict === "error" && "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300",
                     verdict === "wrong_answer" && "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300",
                   )}>
-                    {verdict === "accepted" ? "Accepted" : verdict === "running" ? "Running" : verdict === "wrong_answer" ? "Wrong Answer" : "Error"}
+                    {statusLabel ?? (verdict === "accepted" ? "Accepted" : verdict === "running" ? "Running" : verdict === "wrong_answer" ? "Wrong Answer" : "Error")}
                   </span>
                 )}
               </div>
