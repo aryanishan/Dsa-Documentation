@@ -16,3 +16,17 @@ export const JudgeSchema = z.object({
   sourceCode: z.string().min(1).max(100000),
   timeLimitMs: z.number().int().min(100).max(10000).optional(),
 });
+
+export const InteractiveStartSchema = z.object({
+  language: LanguageSchema,
+  sourceCode: z.string().min(1).max(100000),
+});
+
+export const InteractiveSessionParamsSchema = z.object({
+  sessionId: z.string().uuid(),
+});
+
+export const InteractiveInputSchema = z.object({
+  data: z.string().max(32768).default(""),
+  eof: z.boolean().optional(),
+});
