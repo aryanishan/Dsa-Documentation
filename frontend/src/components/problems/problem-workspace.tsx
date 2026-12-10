@@ -10,21 +10,18 @@ import {
   CheckCircle2,
   ChevronDown,
   Clipboard,
-  Code2,
-  Eye,
-  EyeOff,
+  FlaskConical,
   Lightbulb,
   LoaderCircle,
   Play,
   RotateCcw,
-  Send,
   Sparkles,
   TerminalSquare,
   TimerReset,
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { type PracticeProblem, type PracticeLanguage } from "@/components/problems/problem-data";
@@ -33,6 +30,32 @@ import { ApiError, api, type AiFeedbackResponse } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type Verdict = "idle" | "running" | "accepted" | "wrong_answer" | "error";
+
+type TestCaseRunResult = {
+  index: number;
+  isHidden: boolean;
+  input: string;
+  expectedOutput: string;
+  actualOutput: string;
+  passed: boolean;
+  statusDescription: string;
+  time: string | null;
+};
+
+function normalizeOutput(value: string | null | undefined): string {
+  return (value ?? "").replace(/\r\n/g, "\n").trim();
+}
+
+function getInitialCustomInput(problem: PracticeProblem): string {
+  if (problem.testCases && problem.testCases.length > 0) {
+    return problem.testCases[0]!.input;
+  }
+  const firstExampleInput = problem.examples[0]?.input ?? "";
+  if (!firstExampleInput || firstExampleInput.includes("See problem")) {
+    return "";
+  }
+  return firstExampleInput;
+}
 
 const languageKeys: PracticeLanguage[] = ["JavaScript", "Python", "C++", "Java"];
 
@@ -59,7 +82,7 @@ const difficultyStyles = {
 export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
   const [language, setLanguage] = useState<PracticeLanguage>("JavaScript");
   const [code, setCode] = useState(problem.starterCode.JavaScript);
-  const [input, setInput] = useState(problem.examples[0]?.input.split(",").pop()?.trim() ?? "");
+  const [input, setInput] = useState(() => getInitialCustomInput(problem));
   const [output, setOutput] = useState("");
   const [verdict, setVerdict] = useState<Verdict>("idle");
   const [statusLabel, setStatusLabel] = useState<string | null>(null);
@@ -69,7 +92,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
   const [bookmarked, setBookmarked] = useState(false);
   const [solved, setSolved] = useState(false);
   const [hintsShown, setHintsShown] = useState(0);
-  const [activeTab, setActiveTab] = useState<"description" | "submissions">("description");
+  const [testResults, setTestResults] = useState<TestCaseRunResult[]>([]);
   const [aiFeedback, setAiFeedback] = useState<AiFeedbackResponse | null>(null);
   const [aiFeedbackLoading, setAiFeedbackLoading] = useState(false);
   const [aiFeedbackError, setAiFeedbackError] = useState<string | null>(null);
@@ -131,6 +154,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
     setVerdict("running");
     setStatusLabel("Running");
     setOutput("Compiling and running…");
+    setTestResults([]);
     setAiFeedback(null);
     setAiFeedbackError(null);
     setAiFeedbackLoading(false);
@@ -167,6 +191,124 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
           compileOutput: result.compileOutput,
           sourceCode: code,
         });
+      }
+    } catch (err) {
+      setVerdict("error");
+      setStatusLabel("Error");
+      setOutput(err instanceof ApiError ? err.message : "Could not reach the execution service.");
+    }
+  }
+
+  async function runTests() {
+    const cases = problem.testCases ?? [];
+    if (cases.length === 0) return;
+    if (!code.trim()) {
+      setVerdict("error");
+      setStatusLabel("Error");
+      setOutput("Write some code before running tests.");
+      return;
+    }
+
+    setVerdict("running");
+    setStatusLabel(`Running 0/${cases.length} tests`);
+    setOutput(`Running ${cases.length} test cases…`);
+    setTestResults([]);
+    setAiFeedback(null);
+    setAiFeedbackError(null);
+    setAiFeedbackLoading(false);
+
+    const results: TestCaseRunResult[] = [];
+    let firstFailureFeedbackPayload: {
+      statusId: number;
+      statusDescription: string;
+      stdout: string | null;
+      stderr: string | null;
+      compileOutput: string | null;
+    } | null = null;
+    let firstFailureMessage = "";
+
+    try {
+      for (let idx = 0; idx < cases.length; idx += 1) {
+        const tc = cases[idx]!;
+        setStatusLabel(`Running ${idx + 1}/${cases.length} tests`);
+        const res = await api.code.execute({
+          language: languageApiMap[language],
+          sourceCode: code,
+          stdin: tc.input,
+        });
+
+        const actual = normalizeOutput(res.stdout);
+        const expected = normalizeOutput(tc.expectedOutput);
+        const passed = res.status.id === 3 && actual === expected;
+        const statusDesc = res.status.id === 3 && !passed ? "Wrong Answer" : res.status.description;
+
+        results.push({
+          index: idx + 1,
+          isHidden: Boolean(tc.isHidden),
+          input: tc.input,
+          expectedOutput: expected,
+          actualOutput: res.compileOutput || res.stderr || actual,
+          passed,
+          statusDescription: statusDesc,
+          time: res.time,
+        });
+
+        if (!passed && !firstFailureMessage) {
+          firstFailureMessage =
+            res.compileOutput ||
+            res.stderr ||
+            `Test ${idx + 1} failed (${statusDesc}). Expected "${expected}", got "${actual}".`;
+        }
+
+        if (
+          !firstFailureFeedbackPayload &&
+          res.status.id >= 5 &&
+          res.status.id <= 12
+        ) {
+          firstFailureFeedbackPayload = {
+            statusId: res.status.id,
+            statusDescription: res.status.description,
+            stdout: res.stdout,
+            stderr: res.stderr,
+            compileOutput: res.compileOutput,
+          };
+        }
+
+        if (res.status.id === 6) {
+          // Stop early on compilation error since remaining test cases cannot compile either.
+          break;
+        }
+      }
+
+      setTestResults(results);
+      const passedCount = results.filter((r) => r.passed).length;
+      const allPassed = passedCount === cases.length && results.length === cases.length;
+      const hasHardError = results.some(
+        (r) => r.statusDescription !== "Accepted" && r.statusDescription !== "Wrong Answer",
+      );
+
+      setVerdict(allPassed ? "accepted" : hasHardError ? "error" : "wrong_answer");
+      setStatusLabel(allPassed ? `Accepted (${passedCount}/${cases.length})` : `${passedCount}/${cases.length} Passed`);
+      setOutput(
+        allPassed
+          ? `All ${cases.length} test cases passed!`
+          : firstFailureMessage || `${passedCount}/${cases.length} test cases passed.`,
+      );
+      const lastTimed = [...results].reverse().find((r) => r.time);
+      setExecutionTime(lastTimed?.time ? `${lastTimed.time} s` : null);
+
+      if (allPassed) {
+        markProblemSolved({ slug: problem.slug, title: problem.title });
+        setSolved(true);
+      } else if (firstFailureFeedbackPayload) {
+        const session = getAccountSession();
+        if (session && session.mode === "remote" && session.token) {
+          void requestAiFeedback({
+            token: session.token,
+            ...firstFailureFeedbackPayload,
+            sourceCode: code,
+          });
+        }
       }
     } catch (err) {
       setVerdict("error");
@@ -246,7 +388,7 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
 
           <div className="space-y-6 p-5">
             <div>
-              <p className="leading-7 text-slate-700 dark:text-slate-300">{problem.description}</p>
+              <p className="whitespace-pre-line leading-7 text-slate-700 dark:text-slate-300">{problem.description}</p>
             </div>
 
             {problem.constraints.length > 0 && (
@@ -267,8 +409,8 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
               <div key={i} className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/50">
                 <p className="text-xs font-semibold text-slate-500">Example {i + 1}</p>
                 <div className="mt-2 space-y-1 font-mono text-xs">
-                  <p><span className="font-semibold text-slate-700 dark:text-slate-200">Input:</span> <span className="text-slate-600 dark:text-slate-400">{ex.input}</span></p>
-                  <p><span className="font-semibold text-slate-700 dark:text-slate-200">Output:</span> <span className="text-slate-600 dark:text-slate-400">{ex.output}</span></p>
+                  <p><span className="font-semibold text-slate-700 dark:text-slate-200">Input:</span> <span className="whitespace-pre-wrap text-slate-600 dark:text-slate-400">{ex.input}</span></p>
+                  <p><span className="font-semibold text-slate-700 dark:text-slate-200">Output:</span> <span className="whitespace-pre-wrap text-slate-600 dark:text-slate-400">{ex.output}</span></p>
                 </div>
                 {ex.explanation && <p className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">{ex.explanation}</p>}
               </div>
@@ -358,10 +500,16 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
                 placeholder="Provide standard input…"
               />
               <div className="mt-3 flex gap-2">
-                <Button onClick={runCode} disabled={verdict === "running"} className="flex-1">
+                <Button onClick={runCode} disabled={verdict === "running"} variant={problem.testCases?.length ? "outline" : "default"} className="flex-1">
                   <Play className="mr-2 size-4 fill-current" />
                   {verdict === "running" ? "Running…" : "Run code"}
                 </Button>
+                {problem.testCases && problem.testCases.length > 0 && (
+                  <Button onClick={runTests} disabled={verdict === "running"} className="flex-1">
+                    <FlaskConical className="mr-2 size-4" />
+                    {verdict === "running" ? "Testing…" : `Run Tests (${problem.testCases.length})`}
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -396,6 +544,48 @@ export function ProblemWorkspace({ problem }: { problem: PracticeProblem }) {
                   Memory {memory ?? "—"}
                 </span>
               </div>
+
+              {testResults.length > 0 && (
+                <div className="mt-4 space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Test Case Results
+                  </h3>
+                  <ul className="space-y-2">
+                    {testResults.map((tc) => (
+                      <li
+                        key={tc.index}
+                        className={cn(
+                          "rounded-xl border p-3 text-xs",
+                          tc.passed
+                            ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/60 dark:bg-emerald-950/20"
+                            : "border-rose-200 bg-rose-50/60 dark:border-rose-900/60 dark:bg-rose-950/20",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span className="flex items-center gap-1.5 text-slate-900 dark:text-slate-100">
+                            {tc.passed ? (
+                              <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <XCircle className="size-3.5 text-rose-600 dark:text-rose-400" />
+                            )}
+                            Test Case {tc.index}{tc.isHidden ? " (Hidden)" : ""}
+                          </span>
+                          <span className={tc.passed ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}>
+                            {tc.statusDescription}{tc.time ? ` · ${tc.time}s` : ""}
+                          </span>
+                        </div>
+                        {!tc.isHidden && (
+                          <div className="mt-2 space-y-1 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                            <p><span className="font-semibold">Input:</span> {tc.input.trim()}</p>
+                            <p><span className="font-semibold">Expected:</span> {tc.expectedOutput}</p>
+                            {!tc.passed && <p><span className="font-semibold">Actual:</span> {tc.actualOutput || "(empty)"}</p>}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {(aiFeedbackLoading || aiFeedback || aiFeedbackError) && (
                 <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/25" aria-live="polite">
