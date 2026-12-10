@@ -17,6 +17,7 @@ AlgoNotes is a full-stack learning platform designed to make data structures and
 
 ### Key Features
 - **📚 24+ In-Depth Topics:** From Arrays to Dynamic Programming, complete with intuitions and visual guides.
+- **🤖 AI Tutor, Study Coach & Automatic Hints:** Powered by the Google Gemini REST API on the backend (`Ask the notes` RAG with citations, multi-step `Study coach` agent with tool calling, and automatic Judge0 failure hints saved to user notes).
 - **💻 Interactive Playground:** Write and run code directly in the browser (powered by Judge0) supporting C++, Java, Python, and JavaScript.
 - **🧩 Practice Problems:** LeetCode-style problem solving with immediate execution feedback.
 - **🌓 Dark Mode & Responsive:** Premium UI tailored for both desktop and mobile.
@@ -57,12 +58,24 @@ They communicate via REST APIs. The code execution is securely delegated to an i
    ```
    Ensure you set `DATABASE_URL` in both `.env` files to point to your PostgreSQL instance.
 
-3. **Database Initialization**
+3. **Database Initialization & Documentation Ingestion**
    ```bash
-   cd backend
-   npx prisma db push
-   npx prisma generate
+   cd database
+   npm install
+   npm run migrate:deploy
+   npm run db:seed
+
+   # Index MDX documentation chunks for AI RAG & Study Coach (requires GEMINI_API_KEY in backend/.env)
+   cd ../backend
+   npm run prisma:generate
+   npm run ingest
    ```
+
+   AI environment variables in `backend/.env` (backend-only; never expose `GEMINI_API_KEY` to the frontend):
+   - `GEMINI_API_KEY` — Google Gemini API key
+   - `GEMINI_MODEL=gemini-3.5-flash-lite`
+   - `GEMINI_EMBEDDING_MODEL=gemini-embedding-2`
+   - `AI_RATE_LIMIT_MAX=30`
 
 4. **Start the Development Servers**
    ```bash
