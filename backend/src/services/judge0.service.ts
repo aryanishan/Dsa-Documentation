@@ -3,6 +3,7 @@ import type { Language, SubmissionStatus } from "@prisma/client";
 import { env } from "../config/env";
 import { ApiError } from "../utils/api-error";
 import { ExecutionQueue } from "./execution-queue.service";
+import { localRunnerService } from "./local-runner.service";
 
 const defaultLanguageIds: Record<Language, number> = {
   C: 50,
@@ -138,6 +139,12 @@ export function outputMatches(actual: string | null, expected: string) {
 
 export class Judge0Service {
   async run(input: RunInput): Promise<JudgeResult> {
+    if (env.executionEngine === "local") {
+      return localRunnerService.run(input);
+    }
+    if (env.executionEngine === "auto" && localRunnerService.supports(input.language)) {
+      return localRunnerService.run(input);
+    }
     return queue.enqueue(() => this.execute(input));
   }
 
@@ -146,28 +153,47 @@ export class Judge0Service {
     if (!languageId) throw ApiError.badRequest(`No Judge0 language mapping is configured for ${input.language}.`);
 
     const baseUrl = normalizeBaseUrl(env.JUDGE0_BASE_URL);
-    const submission = await requestJudge0<Judge0Response>(
-      `${baseUrl}/submissions?base64_encoded=true&wait=false`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          source_code: toBase64(input.sourceCode),
-          language_id: languageId,
-          stdin: toBase64(input.stdin),
-          cpu_time_limit: input.timeLimitMs ? input.timeLimitMs / 1000 : undefined,
-          wall_time_limit: input.timeLimitMs ? Math.max(input.timeLimitMs / 1000 + 1, 2) : undefined,
-          memory_limit: input.memoryLimitKb,
-        }),
-      },
-    );
+    const payload = JSON.stringify({
+      source_code: toBase64(input.sourceCode),
+      language_id: languageId,
+      stdin: toBase64(input.stdin),
+      cpu_time_limit: input.timeLimitMs ? input.timeLimitMs / 1000 : undefined,
+      wall_time_limit: input.timeLimitMs ? Math.max(input.timeLimitMs / 1000 + 1, 2) : undefined,
+      memory_limit: input.memoryLimitKb,
+    });
+    const fields = "token,stdout,stderr,compile_output,time,memory,exit_code,status";
+
+    let submission: Judge0Response;
+    try {
+      submission = await requestJudge0<Judge0Response>(
+        `${baseUrl}/submissions?base64_encoded=true&wait=true&fields=${fields}`,
+        { method: "POST", body: payload },
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "JUDGE0_REQUEST_FAILED") {
+        submission = await requestJudge0<Judge0Response>(
+          `${baseUrl}/submissions?base64_encoded=true&wait=false`,
+          { method: "POST", body: payload },
+        );
+      } else {
+        throw error;
+      }
+    }
+
+    const initialStatusId = submission.status?.id;
+    if (initialStatusId !== undefined && initialStatusId !== 1 && initialStatusId !== 2) {
+      return this.toJudgeResult(submission.token ?? "sync", submission);
+    }
 
     if (!submission.token) throw new ApiError(502, "Judge0 did not return an execution token.", "JUDGE0_INVALID_RESPONSE");
 
     let result: Judge0Response = submission;
+    const fastDelays = [150, 250, 350];
     for (let attempt = 0; attempt < env.JUDGE0_MAX_POLL_ATTEMPTS; attempt += 1) {
-      await sleep(env.JUDGE0_POLL_INTERVAL_MS);
+      const delay = fastDelays[attempt] ?? env.JUDGE0_POLL_INTERVAL_MS;
+      await sleep(delay);
       result = await requestJudge0<Judge0Response>(
-        `${baseUrl}/submissions/${encodeURIComponent(submission.token)}?base64_encoded=true`,
+        `${baseUrl}/submissions/${encodeURIComponent(submission.token)}?base64_encoded=true&fields=${fields}`,
         { method: "GET" },
       );
 
